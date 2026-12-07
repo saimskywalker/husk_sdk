@@ -29,7 +29,11 @@ void main() {
       jsonEncode([
         {
           'filename': 'lib/::error title=Fake::from-a-name.dart',
-          'patch': '+// ignore: x\n+::warning::from-a-line // ignore: y',
+          // Split so this file's own diff does not trip the step it tests.
+          'patch':
+              '+// '
+              'ignore: x\n+::warning::from-a-line // '
+              'ignore: y',
         },
       ]),
     );
