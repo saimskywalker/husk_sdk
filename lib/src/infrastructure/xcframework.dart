@@ -1,10 +1,12 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 
-import '../report.dart';
-import 'macho.dart';
-import 'plist.dart';
+import '../domain/report.dart';
+import '../formats/macho.dart';
+import '../formats/plist.dart';
+import 'disk_files.dart';
 
 /// One library inside an xcframework (`AvailableLibraries` entry).
 class XcSlice {
@@ -67,7 +69,8 @@ class XcframeworkInfo {
 
 /// Reads an xcframework's `Info.plist` and each slice's framework
 /// `Info.plist` and binary header. Never throws for bad input; problems are
-/// reported as findings.
+/// reported as findings. Nothing outside the xcframework is read, even
+/// through a symbolic link, and special or oversized files are not read.
 XcframeworkInfo inspectXcframework(String path) {
   final findings = <Finding>[];
   final slices = <XcSlice>[];
@@ -78,9 +81,16 @@ XcframeworkInfo inspectXcframework(String path) {
 
   final Object? plist;
   try {
-    plist = parsePlist(File(p.join(path, 'Info.plist')).readAsBytesSync());
-  } on FileSystemException {
-    error('$name has no readable Info.plist');
+    plist = parsePlist(
+      readBoundedBytes(p.join(path, 'Info.plist'), within: path),
+    );
+  } on FileSystemException catch (e) {
+    error(
+      FileSystemEntity.typeSync(p.join(path, 'Info.plist')) ==
+              FileSystemEntityType.notFound
+          ? '$name has no readable Info.plist'
+          : '$name/Info.plist ${e.message}',
+    );
     return done();
   } on FormatException catch (e) {
     error('$name/Info.plist: ${e.message}');
@@ -108,6 +118,13 @@ XcframeworkInfo inspectXcframework(String path) {
         error('slice $id is listed but $id/$libraryPath is missing');
         continue;
       }
+      if (!isInsideReal(libraryDir, path)) {
+        error(
+          'slice $id: $libraryPath leads outside the xcframework through a '
+          'symbolic link',
+        );
+        continue;
+      }
       String? version;
       var binaryPath = entry['BinaryPath'];
       if (libraryPath.endsWith('.framework')) {
@@ -115,16 +132,18 @@ XcframeworkInfo inspectXcframework(String path) {
           p.join(libraryDir, 'Info.plist'),
           p.join(libraryDir, 'Resources', 'Info.plist'),
           p.join(libraryDir, 'Versions', 'Current', 'Resources', 'Info.plist'),
-        ].map(File.new).where((f) => f.existsSync()).firstOrNull;
+        ].where(FileSystemEntity.isFileSync).firstOrNull;
         if (info != null) {
           try {
-            if (parsePlist(info.readAsBytesSync()) case {
+            if (parsePlist(readBoundedBytes(info, within: path)) case {
               'CFBundleShortVersionString': final String v,
             }) {
               version = v;
             }
           } on FormatException catch (e) {
             warn('$id/$libraryPath Info.plist: ${e.message}');
+          } on FileSystemException catch (e) {
+            warn('$id/$libraryPath Info.plist ${e.message}');
           }
         }
         binaryPath ??= p.join(
@@ -137,10 +156,15 @@ XcframeworkInfo inspectXcframework(String path) {
       var linkage = Linkage.unknown;
       if (binaryPath is String && !_unsafe(binaryPath)) {
         final binary = File(p.join(path, id, binaryPath));
-        if (binary.existsSync()) {
-          linkage = detectLinkage(binary);
-        } else {
+        if (!binary.existsSync()) {
           error('slice $id: binary $binaryPath is missing');
+        } else if (!isInsideReal(binary.path, path)) {
+          error(
+            'slice $id: binary $binaryPath leads outside the xcframework '
+            'through a symbolic link',
+          );
+        } else {
+          linkage = detectLinkage(binary);
         }
       }
       final variant = entry['SupportedPlatformVariant'];
@@ -190,3 +214,26 @@ XcframeworkInfo inspectXcframework(String path) {
 
 bool _unsafe(String relative) =>
     p.isAbsolute(relative) || p.split(relative).contains('..');
+
+/// Reads just enough of [file] to tell a static archive from a dynamic
+/// library, looking through a universal (fat) wrapper at the first slice.
+/// Anything but a readable regular file is [Linkage.unknown].
+Linkage detectLinkage(File file) {
+  RandomAccessFile? raf;
+  try {
+    if (FileStat.statSync(file.path).type != FileSystemEntityType.file) {
+      return Linkage.unknown;
+    }
+    final opened = raf = file.openSync();
+    Uint8List read(int offset, int length) {
+      opened.setPositionSync(offset);
+      return opened.readSync(length);
+    }
+
+    return linkageOf(read, opened.lengthSync());
+  } on FileSystemException {
+    return Linkage.unknown;
+  } finally {
+    raf?.closeSync();
+  }
+}

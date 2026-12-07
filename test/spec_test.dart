@@ -4,7 +4,7 @@ import 'package:test/test.dart';
 import 'support.dart';
 
 HuskSpec parse(String yaml, {String? root}) =>
-    HuskSpec.parse(yaml, root: root ?? fakePlugin());
+    parseSpec(yaml, root: root ?? fakePlugin());
 
 Matcher throwsSpec(String fragment) => throwsA(
   isA<SpecException>().having((e) => e.message, 'message', contains(fragment)),
@@ -129,7 +129,7 @@ android:
     write(root, 'pubspec.yaml', 'name: acme_widget\n');
     write(root, 'android/build.gradle.kts', 'plugins {}\n');
     expect(
-      () => HuskSpec.parse('sdk: {name: X}\nandroid:\n', root: root),
+      () => parseSpec('sdk: {name: X}\nandroid:\n', root: root),
       throwsSpec('android.package'),
     );
   });

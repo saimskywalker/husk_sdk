@@ -1,9 +1,9 @@
 name: husk_sdk
 description: >-
-  Build Flutter plugins with or without a closed-source native SDK. A Dart CLI
-  that generates SwiftPM, CocoaPods and Gradle wiring that links a vendor
-  xcframework and AAR when present and a stub otherwise.
-version: 0.2.0
+  Build Flutter plugins and native iOS or Android apps with or without a
+  closed-source SDK: generated SwiftPM, CocoaPods and Gradle wiring links the
+  vendor binary when present.
+version: 0.3.0
 repository: https://github.com/saimskywalker/husk_sdk
 issue_tracker: https://github.com/saimskywalker/husk_sdk/issues
 topics:

@@ -1,10 +1,10 @@
-import 'dart:convert';
+import 'dart:io';
 
 import 'package:archive/archive_io.dart';
 import 'package:path/path.dart' as p;
-import 'package:xml/xml.dart';
 
-import '../report.dart';
+import '../domain/report.dart';
+import '../formats/android_manifest.dart';
 
 /// What `doctor` and `check` know about an AAR.
 class AarInfo {
@@ -51,13 +51,25 @@ class AarInfo {
 final _fileVersion = RegExp(r'[-_]v?(\d+(?:\.\d+)+(?:[-+][\w.]+)?)\.aar$');
 final _jniLibrary = RegExp(r'^jni/([^/]+)/[^/]+\.so$');
 
-/// Reads the AAR at [path] without extracting it. Never throws for bad
-/// input; problems are reported as findings.
+/// Reads the AAR at [path] without extracting it: only the manifest is
+/// decompressed, in memory, up to 4 MB. Never throws for bad input;
+/// problems are reported as findings.
 AarInfo inspectAar(String path) {
   final findings = <Finding>[];
   void add(Level level, String message) =>
       findings.add(Finding(level, message));
   final fileVersion = _fileVersion.firstMatch(p.basename(path))?.group(1);
+  final type = FileStat.statSync(path).type;
+  if (type != FileSystemEntityType.file) {
+    // A FIFO would block the reader forever.
+    add(
+      Level.error,
+      type == FileSystemEntityType.notFound
+          ? 'does not exist'
+          : 'not a regular file',
+    );
+    return AarInfo(path: path, findings: findings, fileVersion: fileVersion);
+  }
   InputFileStream? input;
   Archive? archive;
   try {
@@ -80,17 +92,11 @@ AarInfo inspectAar(String path) {
         continue;
       }
       try {
-        final xml = XmlDocument.parse(utf8.decode(entry.content));
-        final manifest = xml.rootElement;
-        package = manifest.getAttribute('package');
-        versionName = _androidAttribute(manifest, 'versionName');
-        final usesSdk = manifest.findElements('uses-sdk').firstOrNull;
-        minSdk = usesSdk == null
-            ? null
-            : _androidAttribute(usesSdk, 'minSdkVersion');
+        final manifest = parseAndroidManifest(entry.content);
+        package = manifest.package;
+        versionName = manifest.versionName;
+        minSdk = manifest.minSdk;
       } on FormatException catch (e) {
-        add(Level.error, 'AndroidManifest.xml: ${e.message}');
-      } on XmlException catch (e) {
         add(Level.error, 'AndroidManifest.xml: ${e.message}');
       }
     }
@@ -122,15 +128,3 @@ AarInfo inspectAar(String path) {
     input?.closeSync();
   }
 }
-
-const _androidNs = 'http://schemas.android.com/apk/res/android';
-
-String? _androidAttribute(XmlElement element, String local) => element
-    .attributes
-    .where(
-      (a) =>
-          a.name.local == local &&
-          (a.name.namespaceUri == _androidNs || a.name.prefix == 'android'),
-    )
-    .firstOrNull
-    ?.value;

@@ -1,4 +1,4 @@
-import 'package:husk_sdk/src/names.dart';
+import 'package:husk_sdk/src/domain/names.dart';
 import 'package:test/test.dart';
 
 void main() {

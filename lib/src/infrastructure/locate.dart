@@ -2,8 +2,8 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
-import 'names.dart';
-import 'spec.dart';
+import '../domain/names.dart';
+import '../domain/spec.dart';
 
 /// Where a vendor binary was found: the absolute native path of the
 /// `.xcframework` directory or `.aar` file, and how it was found, e.g.

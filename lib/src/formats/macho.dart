@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:typed_data';
 
 /// How a binary inside a framework links.
@@ -13,25 +12,19 @@ enum Linkage {
   unknown,
 }
 
-/// Reads just enough of [file] to tell a static archive from a dynamic
-/// library, looking through a universal (fat) wrapper at the first slice.
-Linkage detectLinkage(File file) {
-  RandomAccessFile? raf;
-  try {
-    raf = file.openSync();
-    return _detect(raf, 0, allowFat: true);
-  } on FileSystemException {
-    return Linkage.unknown;
-  } finally {
-    raf?.closeSync();
-  }
-}
+/// Returns up to [length] bytes of a binary starting at [offset]; fewer at
+/// the end of the input.
+typedef ReadAt = Uint8List Function(int offset, int length);
 
-Linkage _detect(RandomAccessFile raf, int offset, {required bool allowFat}) {
-  final length = raf.lengthSync();
-  if (offset < 0 || offset + 32 > length) return Linkage.unknown;
-  raf.setPositionSync(offset);
-  final head = Uint8List.fromList(raf.readSync(32));
+/// Reads just enough of a binary of [size] bytes to tell a static archive
+/// from a dynamic library, looking through a universal (fat) wrapper at the
+/// first slice.
+Linkage linkageOf(ReadAt read, int size) =>
+    _detect(read, size, 0, allowFat: true);
+
+Linkage _detect(ReadAt read, int size, int offset, {required bool allowFat}) {
+  if (offset < 0 || offset + 32 > size) return Linkage.unknown;
+  final head = read(offset, 32);
   if (head.length < 16) return Linkage.unknown;
   if (String.fromCharCodes(head.sublist(0, 8)) == '!<arch>\n') {
     return Linkage.static;
@@ -48,7 +41,7 @@ Linkage _detect(RandomAccessFile raf, int offset, {required bool allowFat}) {
       sliceOffset =
           view.getUint32(8 + 8) * 0x100000000 + view.getUint32(8 + 12);
     }
-    return _detect(raf, sliceOffset, allowFat: false);
+    return _detect(read, size, sliceOffset, allowFat: false);
   }
   final le = view.getUint32(0, Endian.little);
   if (le == 0xfeedfacf || le == 0xfeedface) {
