@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `check` and `doctor` warn when the AAR's `minSdkVersion` is higher than the
+  `minSdk` in the plugin's (or, in native mode, the app's) `build.gradle` or
+  `build.gradle.kts`. The manifest merger would otherwise fail the app build
+  later. Only plain numbers are compared (#3).
+
 ## 0.3.0
 
 Commands, options, exit codes, `husk.yaml` keys and every generated file are

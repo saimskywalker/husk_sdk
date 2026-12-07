@@ -160,8 +160,9 @@ written. `--version` prints the version.
 `check` fails when a generated file is missing or out of date, a plugin class
 does not call the generated channel, a binary it found is broken (no device
 or simulator slice, no `AndroidManifest.xml`) or its version differs from
-`sdk.version`, or a vendor binary is tracked by git. `doctor` also shows what
-it found; the iOS part, with the SDK linked in the example:
+`sdk.version`, or a vendor binary is tracked by git. It warns when the AAR
+needs a higher `minSdk` than the plugin's build file sets. `doctor` also
+shows what it found; the iOS part, with the SDK linked in the example:
 
 ```text
 iOS: AcmeWidgetSDK.xcframework

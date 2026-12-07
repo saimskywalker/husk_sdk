@@ -4,6 +4,7 @@ import '../domain/names.dart';
 import '../domain/project_files.dart';
 import '../domain/report.dart';
 import '../domain/spec.dart';
+import '../formats/gradle.dart';
 import '../formats/macho.dart';
 import '../generate/templates.dart';
 import '../infrastructure/aar.dart';
@@ -141,6 +142,7 @@ Section _android(
   final s = Section(
     'Android: ${maven == null ? android.aar : maven.coordinates}',
   );
+  final build = gradleBuildFile(spec, files);
   if (maven != null) {
     final url = env[maven.urlEnv];
     s.add(
@@ -188,9 +190,9 @@ Section _android(
         );
       }
       _compareVersion(s, spec, info.version);
+      _compareMinSdk(s, build, files.readText(build), info.minSdk);
     }
   }
-  final build = gradleBuildFile(spec, files);
   if (!files.fileExists(build)) {
     s.add(Level.error, '$build does not exist');
   }
@@ -218,6 +220,29 @@ void _compareVersion(Section s, HuskSpec spec, String? found) {
       'version $found does not match sdk.version $expected in husk.yaml',
     );
   }
+}
+
+/// Warns when the AAR needs a higher API level than the module's build file
+/// declares. The manifest merger would otherwise fail the app build later,
+/// with a message that does not point here. Values that are not plain
+/// numbers are not compared.
+void _compareMinSdk(
+  Section s,
+  String build,
+  String? buildText,
+  String? aarMinSdk,
+) {
+  final needed = apiLevel(aarMinSdk);
+  final declared = buildText == null ? null : gradleMinSdk(buildText);
+  if (needed == null || declared == null || needed <= declared) return;
+  s.add(
+    Level.warning,
+    'the AAR needs minSdk $needed, but $build sets minSdk $declared',
+    detail: [
+      'the Android manifest merger fails the app build; raise minSdk in '
+          '$build to $needed or use an SDK release that supports $declared',
+    ],
+  );
 }
 
 void _wiring(
