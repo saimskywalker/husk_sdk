@@ -6,7 +6,7 @@ import 'support.dart';
 
 void main() {
   test('native mode needs no pubspec and derives app-shaped defaults', () {
-    final spec = HuskSpec.parse(nativeSpec, root: fakeNativeApp());
+    final spec = parseSpec(nativeSpec, root: fakeNativeApp());
     expect(spec.isNative, isTrue);
     expect(spec.plugin, 'AcmeWidgetSDKHusk');
     expect(spec.ios!.packageDir, 'ios/AcmeWidgetSDKHusk');
@@ -15,7 +15,7 @@ void main() {
     expect(spec.android!.moduleDir, 'android/app');
     expect(spec.android!.kotlinPackage, 'com.example.native_app');
     expect(spec.android!.dropDir, 'android/app/husk_vendor');
-    expect(HuskSpec.parse(acmeSpec, root: fakePlugin()).isNative, isFalse);
+    expect(parseSpec(acmeSpec, root: fakePlugin()).isNative, isFalse);
   });
 
   test('native mode rejects the Flutter-only keys and unknown modes', () {
@@ -29,7 +29,7 @@ void main() {
       ('android: {source_dir: src}', 'android.source_dir'),
     ]) {
       expect(
-        () => HuskSpec.parse(
+        () => parseSpec(
           'mode: native\nsdk: {name: AcmeWidgetSDK}\n$yaml\n',
           root: root,
         ),
@@ -43,7 +43,7 @@ void main() {
       );
     }
     expect(
-      () => HuskSpec.parse('mode: app\nsdk: {name: X}\nios:\n', root: root),
+      () => parseSpec('mode: app\nsdk: {name: X}\nios:\n', root: root),
       throwsA(isA<SpecException>()),
     );
   });
@@ -153,6 +153,6 @@ android:
     for (final key in ['plugin:', 'channel:', 'dart:', 'podspec:', 'target:']) {
       expect(text, isNot(contains(key)), reason: key);
     }
-    expect(HuskSpec.load(root).isNative, isTrue);
+    expect(loadSpec(root).isNative, isTrue);
   });
 }

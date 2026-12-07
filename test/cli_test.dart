@@ -63,7 +63,7 @@ void main() {
     final text = read(root, 'husk.yaml');
     expect(text, contains('#   env: ACME_WIDGET_SDK_DIR'));
     expect(text, contains('# package: com.example.acme_widget'));
-    final spec = HuskSpec.load(root);
+    final spec = loadSpec(root);
     expect(spec.android!.aar, 'acme-widget-*.aar');
     expect(CliRun(root, ['init', '--sdk', 'X']).exitCode, exitProblems);
   });

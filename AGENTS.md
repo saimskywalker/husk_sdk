@@ -10,19 +10,41 @@ breaks one cannot be merged.
 A Dart CLI (`bin/husk_sdk.dart`, `lib/src/`) that reads `husk.yaml` and
 generates SwiftPM, CocoaPods, Gradle, Swift, Kotlin and Dart wiring that links
 a closed-source vendor xcframework and AAR when present and a stub otherwise,
-plus `doctor` and `check`, which inspect the binaries (`lib/src/inspect/`).
+plus `doctor` and `check`, which inspect the binaries.
 `example/acme_widget/` is a Flutter plugin wired by it;
 `example/fake_vendor_sdk/` builds an invented SDK for it.
+
+`lib/src/` is layered; a folder may only import from folders above it in
+this list:
+
+| Folder | Holds | I/O |
+|---|---|---|
+| `formats/` | property list, Mach-O and Android manifest parsers, on bytes | none |
+| `domain/` | `HuskSpec` and its validation, naming rules, `Finding`/`Section`, the `ProjectFiles` interface | none |
+| `generate/` | the templates and the `BlockEdit`/`OwnedFile` plan | none |
+| `infrastructure/` | everything that touches the disk or starts a process: `loadSpec`, `DiskProjectFiles`, AAR and xcframework inspection, `link`/`unlink`, `applyPlan`, `git ls-files` | reads and writes |
+| `application/` | `diagnose` (the `doctor`/`check` report) and `initialSpec` | through `infrastructure/` |
+| `reporting/` | text and JSON report, `safeLine` | none |
+| `cli/` | flags, exit codes, output | reads and writes |
+
+`test/architecture_test.dart` checks the import order, that only
+`infrastructure/` and `cli/` import `dart:io`, that only
+`infrastructure/git.dart` starts a process, and that nothing opens a
+network connection.
 
 Read before you touch:
 
 - generated files: the "Changing generated build files" section of
   CONTRIBUTING.md and `doc/how-it-works.md`. Everything `generate` writes
-  comes from `lib/src/templates.dart`.
+  comes from `lib/src/generate/templates.dart`.
 - toolchain quirks: `doc/traps.md` (SwiftPM manifest cache, `pod install`).
-- binary inspection: `lib/src/inspect/` and `test/fixtures/README.md`.
-- `husk.yaml` keys and defaults: `lib/src/spec.dart` and the "husk.yaml"
-  section of the README.
+- binary inspection: `lib/src/formats/`, `lib/src/infrastructure/aar.dart`,
+  `lib/src/infrastructure/xcframework.dart` and `test/fixtures/README.md`.
+  Vendor files are untrusted: read them with `readBoundedBytes`
+  (`infrastructure/disk_files.dart`), never follow a symbolic link out of
+  the bundle, and see `test/hardening_test.dart`.
+- `husk.yaml` keys and defaults: `lib/src/domain/spec.dart` and the
+  "husk.yaml" section of the README.
 
 ## Commands
 

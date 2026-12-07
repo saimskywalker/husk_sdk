@@ -1,10 +1,9 @@
-import 'dart:io';
-
 import 'package:path/path.dart' as p;
 
-import 'names.dart';
-import 'output.dart';
-import 'spec.dart';
+import '../domain/names.dart';
+import '../domain/project_files.dart';
+import '../domain/spec.dart';
+import 'plan.dart';
 
 /// Environment variable that forces the stub on every platform.
 const String disableEnvVar = 'HUSK_SDK_DISABLE';
@@ -14,9 +13,10 @@ const _header =
     '// Regenerate with: dart run husk_sdk generate';
 
 /// Every file `generate` writes or edits for [spec], in a stable order.
-List<PlannedFile> planFiles(HuskSpec spec) => [
-  ...?_ios(spec),
-  ...?_android(spec),
+/// [files] says which of the project's build files exist.
+List<PlannedFile> planFiles(HuskSpec spec, ProjectFiles files) => [
+  ...?_ios(spec, files),
+  ...?_android(spec, files),
   if (!spec.isNative) OwnedFile(spec.dart.output, dartApi(spec)),
   BlockEdit(
     '.gitignore',
@@ -24,7 +24,7 @@ List<PlannedFile> planFiles(HuskSpec spec) => [
     createIfMissing: true,
     body: _ignoreLines(spec),
   ),
-  if (File(spec.resolve('.pubignore')).existsSync())
+  if (files.fileExists('.pubignore'))
     BlockEdit('.pubignore', comment: '#', body: _ignoreLines(spec)),
 ];
 
@@ -54,18 +54,18 @@ String pluginSourceDir(HuskSpec spec) =>
 String channelType(HuskSpec spec) => '${spec.shim}Channel';
 
 /// The Gradle build file of the Android module, `.kts` when neither exists.
-String gradleBuildFile(HuskSpec spec) {
+String gradleBuildFile(HuskSpec spec, ProjectFiles files) {
   final dir = spec.android!.moduleDir;
-  return ['$dir/build.gradle.kts', '$dir/build.gradle'].firstWhere(
-    (f) => File(spec.resolve(f)).existsSync(),
-    orElse: () => '$dir/build.gradle.kts',
-  );
+  return [
+    '$dir/build.gradle.kts',
+    '$dir/build.gradle',
+  ].firstWhere(files.fileExists, orElse: () => '$dir/build.gradle.kts');
 }
 
-List<PlannedFile>? _ios(HuskSpec spec) {
+List<PlannedFile>? _ios(HuskSpec spec, ProjectFiles files) {
   final ios = spec.ios;
   if (ios == null) return null;
-  final hasManifest = File(spec.resolve(ios.manifest)).existsSync();
+  final hasManifest = files.fileExists(ios.manifest);
   return [
     if (spec.isNative)
       OwnedFile(ios.manifest, swiftPackage(spec))
@@ -279,12 +279,12 @@ enum ${channelType(spec)} {
 }
 ''';
 
-List<PlannedFile>? _android(HuskSpec spec) {
+List<PlannedFile>? _android(HuskSpec spec, ProjectFiles files) {
   final android = spec.android;
   if (android == null) return null;
   final pkgPath = android.kotlinPackage.replaceAll('.', '/');
   final module = android.moduleDir;
-  final build = gradleBuildFile(spec);
+  final build = gradleBuildFile(spec, files);
   final kts = build.endsWith('.kts');
   return [
     OwnedFile('$module/husk.gradle', gradleScript(spec)),

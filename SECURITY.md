@@ -6,8 +6,26 @@ Fixes land on the latest minor release only.
 
 | Version | Supported |
 |---|---|
-| 0.1.x | Yes |
+| 0.3.x | Yes |
 | Older | No |
+
+## What husk_sdk reads, writes and sends
+
+- **Network:** nothing. No requests, telemetry or update checks.
+  `test/architecture_test.dart` fails if code that opens a connection is
+  added. The only process it starts is `git ls-files`, in the project.
+- **Reads:** `husk.yaml`, `pubspec.yaml`, the plugin's build files and
+  sources, and the vendor xcframework and AAR it finds (in `husk_vendor/`,
+  `--from` or the folder named by the spec's environment variable). It reads
+  regular files of at most 8 MB, and nothing outside an xcframework through
+  a symbolic link. AARs are read in memory, never extracted.
+- **Writes:** the generated files inside the project, `husk.yaml` (`init`),
+  the `husk_vendor/` folders (`link`, `unlink`), and with
+  `--clear-swiftpm-cache` it deletes Swift Package Manager's manifest cache
+  under `~/Library/Caches/org.swift.swiftpm/manifests`.
+- **Prints:** project-relative paths, and only the scheme and host of a
+  Maven repository URL. Text quoted from vendor files cannot start a GitHub
+  Actions workflow command.
 
 ## Reporting a vulnerability
 

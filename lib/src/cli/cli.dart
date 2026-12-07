@@ -1,17 +1,20 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 
-import 'diagnose.dart';
-import 'init.dart';
-import 'link.dart';
-import 'output.dart';
-import 'report.dart';
-import 'spec.dart';
-import 'templates.dart';
-import 'version.dart';
+import '../application/diagnose.dart';
+import '../application/init.dart';
+import '../domain/names.dart';
+import '../domain/report.dart';
+import '../domain/spec.dart';
+import '../generate/templates.dart';
+import '../infrastructure/disk_files.dart';
+import '../infrastructure/plan_writer.dart';
+import '../infrastructure/spec_loader.dart';
+import '../infrastructure/vendor_copy.dart';
+import '../reporting/report_renderer.dart';
+import '../version.dart';
 
 /// Exit code: success (`check`: no errors).
 const int exitOk = 0;
@@ -164,14 +167,14 @@ int runCli(
   }
   final root = p.normalize(p.absolute(results.option('project')!));
   if (!Directory(root).existsSync()) {
-    e.writeln('Project directory $root does not exist.');
+    e.writeln('Project directory ${results.option('project')} does not exist.');
     return exitUsage;
   }
   try {
     // Every command but init reads husk.yaml first, so a bad spec is
     // reported even with --help.
     final name = command.name!;
-    final spec = name == 'init' ? null : HuskSpec.load(root);
+    final spec = name == 'init' ? null : loadSpec(root);
     if (command.flag('help')) {
       o
         ..writeln('Usage: dart run husk_sdk $name [options]')
@@ -188,15 +191,25 @@ int runCli(
       _ => exitUsage,
     };
   } on SpecException catch (x) {
-    e.writeln(x.message);
+    e.writeln(safeLine(x.message));
     return exitUsage;
   } on FileSystemException catch (x) {
+    final path = x.path;
     e.writeln(
-      '${x.path ?? ''}: ${x.message} ${x.osError?.message ?? ''}'.trim(),
+      safeLine(
+        '${path == null ? '' : _shown(path)}: ${x.message} '
+                '${x.osError?.message ?? ''}'
+            .trim(),
+      ),
     );
     return exitProblems;
   }
 }
+
+/// [path] relative to the working directory, so messages and CI logs do
+/// not carry the home directory or user name.
+String _shown(String path) =>
+    displayPath(p.absolute(path), from: Directory.current.path);
 
 String _usage(ArgParser parser) {
   final b = StringBuffer()
@@ -227,11 +240,12 @@ int _init(ArgResults c, String root, StringSink o, StringSink e) {
   }
   final file = File(p.join(root, specFileName));
   if (file.existsSync() && !c.flag('force')) {
-    e.writeln('${file.path} exists; pass --force to replace it.');
+    e.writeln('${_shown(file.path)} exists; pass --force to replace it.');
     return exitProblems;
   }
   final text = initialSpec(
     root,
+    DiskProjectFiles(root),
     sdkName: sdk,
     version: c.option('sdk-version'),
     aar: c.option('aar'),
@@ -251,7 +265,7 @@ int _generate(HuskSpec spec, ArgResults c, StringSink o, StringSink e) {
   final dryRun = c.flag('dry-run');
   final outcomes = applyPlan(
     spec.root,
-    planFiles(spec),
+    planFiles(spec, DiskProjectFiles(spec.root)),
     dryRun: dryRun,
     force: c.flag('force'),
   );
@@ -305,7 +319,7 @@ int _link(
   final results = link(spec, env: env, from: c.option('from'));
   var anyOk = false;
   for (final r in results) {
-    (r.ok ? o : e).writeln('${r.platform.padRight(8)} ${r.message}');
+    (r.ok ? o : e).writeln(safeLine('${r.platform.padRight(8)} ${r.message}'));
     anyOk |= r.ok;
   }
   if (anyOk && spec.ios != null) _iosCaches(spec, c, env, o);
@@ -370,83 +384,23 @@ int _report(
     from: c.option('from'),
     requireSdk: strict ? c.multiOption('require-sdk').toSet() : const {},
   );
-  final errors = [
-    for (final s in sections)
-      for (final f in s.findings)
-        if (f.level == Level.error) f,
-  ].length;
   // `check` fails on errors. `doctor` prints the same number and still exits 0.
-  final checkExit = errors > 0 ? exitProblems : exitOk;
-  if (c.flag('json')) {
-    o.writeln(
-      jsonEncode(_reportJson(sections, strict: strict, exitCode: checkExit)),
-    );
-    return strict ? checkExit : exitOk;
-  }
-  var warnings = 0;
+  final checkExit = countLevel(sections, Level.error) > 0
+      ? exitProblems
+      : exitOk;
   o.writeln(
-    'husk_sdk ${strict ? 'check' : 'doctor'}: ${spec.sdkName} '
-    '(${spec.isNative ? 'native app' : 'plugin ${spec.plugin}'})',
+    c.flag('json')
+        ? renderJson(sections, strict: strict, exitCode: checkExit)
+        : renderText(
+            sections,
+            heading:
+                'husk_sdk ${strict ? 'check' : 'doctor'}: ${spec.sdkName} '
+                '(${spec.isNative ? 'native app' : 'plugin ${spec.plugin}'})',
+            strict: strict,
+          ),
   );
-  for (final s in sections) {
-    final shown = _visible(s, strict);
-    warnings += s.findings.where((f) => f.level == Level.warning).length;
-    if (shown.isEmpty) continue;
-    o
-      ..writeln()
-      ..writeln(s.title);
-    for (final f in shown) {
-      o.writeln('  ${_tag(f.level)} ${f.message}');
-      for (final d in f.detail) {
-        o.writeln('         $d');
-      }
-    }
-  }
-  o
-    ..writeln()
-    ..writeln(
-      '$errors error${errors == 1 ? '' : 's'}, '
-      '$warnings warning${warnings == 1 ? '' : 's'}.',
-    );
-  if (!strict) return exitOk;
-  return checkExit;
+  return strict ? checkExit : exitOk;
 }
-
-/// JSON shape of a `doctor` or `check` report.
-///
-/// [exitCode] is the code `check` would use. Sections and findings match
-/// the text report: `check` keeps warnings and errors, `doctor` keeps all.
-Map<String, Object> _reportJson(
-  List<Section> sections, {
-  required bool strict,
-  required int exitCode,
-}) {
-  return {
-    'schemaVersion': 1,
-    'sections': [
-      for (final s in sections)
-        if (_visible(s, strict).isNotEmpty)
-          {
-            'title': s.title,
-            'findings': [
-              for (final f in _visible(s, strict))
-                {
-                  'level': f.level.name,
-                  'message': f.message,
-                  'detail': f.detail,
-                },
-            ],
-          },
-    ],
-    'exitCode': exitCode,
-  };
-}
-
-List<Finding> _visible(Section section, bool strict) => strict
-    ? section.findings
-          .where((f) => f.level.index >= Level.warning.index)
-          .toList()
-    : section.findings;
 
 String _tilde(String path, Map<String, String> env) {
   final home = env['HOME'];
@@ -454,10 +408,3 @@ String _tilde(String path, Map<String, String> env) {
       ? '~/${p.split(p.relative(path, from: home)).join('/')}'
       : path;
 }
-
-String _tag(Level level) => switch (level) {
-  Level.ok => 'ok   ',
-  Level.info => 'info ',
-  Level.warning => 'warn ',
-  Level.error => 'error',
-};

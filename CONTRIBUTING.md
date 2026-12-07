@@ -20,10 +20,19 @@ CI runs these on the minimum supported SDK (3.8.0) and a pinned current
 stable, with `dart format --output=none --set-exit-if-changed .` (on the
 pinned stable only) in place of `dart format .`.
 
+## Where things live
+
+`lib/src/` is split into layers: `formats/` (parsers that work on bytes),
+`domain/` (`husk.yaml` rules, findings), `generate/` (templates),
+`infrastructure/` (all file and process access), `application/`
+(`doctor`/`check`), `reporting/` and `cli/`. The table in
+[AGENTS.md](AGENTS.md) says what goes where; `test/architecture_test.dart`
+fails if a pure layer imports `dart:io` or a layer imports one below it.
+
 ## Changing generated build files
 
-Everything `generate` writes comes from `lib/src/templates.dart`. When you
-change a template:
+Everything `generate` writes comes from `lib/src/generate/templates.dart`.
+When you change a template:
 
 1. **Link the source.** Say in the PR which public Apple, Swift Package
    Manager, CocoaPods, Gradle, Android Gradle Plugin or Flutter document (or

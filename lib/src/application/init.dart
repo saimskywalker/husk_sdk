@@ -1,8 +1,5 @@
-import 'dart:io';
-
-import 'package:path/path.dart' as p;
-
-import 'spec.dart';
+import '../domain/project_files.dart';
+import '../domain/spec.dart';
 
 /// Builds the text of a starter `husk.yaml` for the project at [root].
 ///
@@ -10,7 +7,8 @@ import 'spec.dart';
 /// as a comment showing the default that applies, so the file documents
 /// itself. Throws [SpecException] when a default cannot be worked out.
 String initialSpec(
-  String root, {
+  String root,
+  ProjectFiles files, {
   required String sdkName,
   String? version,
   String? aar,
@@ -19,12 +17,11 @@ String initialSpec(
   bool? android,
   bool native = false,
 }) {
-  final withIos = ios ?? Directory(p.join(root, 'ios')).existsSync();
-  final withAndroid =
-      android ?? Directory(p.join(root, 'android')).existsSync();
+  final withIos = ios ?? files.directoryExists('ios');
+  final withAndroid = android ?? files.directoryExists('android');
   if (!withIos && !withAndroid) {
     throw SpecException(
-      'no ios/ or android/ directory in $root; pass --ios or --android',
+      'no ios/ or android/ directory in the project; pass --ios or --android',
     );
   }
   final minimal = [
@@ -38,7 +35,11 @@ String initialSpec(
     if (withAndroid && androidPackage != null) '  package: $androidPackage',
   ];
   // Parsing validates the inputs and computes every default.
-  final spec = HuskSpec.parse('${minimal.join('\n')}\n', root: root);
+  final spec = HuskSpec.fromYaml(
+    '${minimal.join('\n')}\n',
+    root: root,
+    files: files,
+  );
   final iosSpec = spec.ios;
   final androidSpec = spec.android;
   final text = [
@@ -95,6 +96,6 @@ String initialSpec(
     '',
   ].join('\n');
   // The written file must parse to the same spec.
-  HuskSpec.parse(text, root: root);
+  HuskSpec.fromYaml(text, root: root, files: files);
   return text;
 }
