@@ -7,8 +7,9 @@ import 'package:xml/xml.dart';
 ///
 /// Returns Dart values: `Map<String, Object?>`, `List<Object?>`, `String`,
 /// `int`, `double`, `bool`, `DateTime` and `Uint8List`. Throws
-/// [FormatException] for anything malformed, including cyclic or deeply
-/// nested binary lists, so a crafted file cannot hang or crash the caller.
+/// [FormatException] for anything malformed, including cyclic, deeply
+/// nested or exponentially shared binary lists, so a crafted file cannot
+/// hang or crash the caller.
 Object? parsePlist(Uint8List bytes) {
   if (bytes.length >= 8 &&
       ascii.decode(bytes.sublist(0, 6), allowInvalid: true) == 'bplist') {
@@ -100,6 +101,12 @@ class _BinaryPlist {
   late final int _offsetTable;
   final Set<int> _active = {};
 
+  // Objects decoded so far. A binary plist can name the same object from
+  // many places, so 60 levels of two-element arrays that point at the same
+  // child decode to 2^60 values. No real plist decodes to more objects than
+  // it has bytes.
+  int _decoded = 0;
+
   Object? parse() {
     if (bytes.length < 40) {
       throw const FormatException('binary plist too short');
@@ -115,6 +122,7 @@ class _BinaryPlist {
         _refSize < 1 ||
         _refSize > 8 ||
         _objectCount < 1 ||
+        _objectCount > bytes.length ||
         top >= _objectCount ||
         _offsetTable + _objectCount * _offsetSize > t) {
       throw const FormatException('binary plist trailer is inconsistent');
@@ -140,6 +148,9 @@ class _BinaryPlist {
     }
     if (depth > 64) {
       throw const FormatException('property list nested too deep');
+    }
+    if (++_decoded > bytes.length) {
+      throw const FormatException('property list expands too far');
     }
     if (!_active.add(ref)) throw const FormatException('cyclic property list');
     try {

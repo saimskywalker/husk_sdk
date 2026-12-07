@@ -2,9 +2,10 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import '../domain/names.dart';
+import '../domain/spec.dart';
+import 'disk_files.dart';
 import 'locate.dart';
-import 'names.dart';
-import 'spec.dart';
 
 /// One binary copied (or removed) by `link` / `unlink`.
 class LinkResult {
@@ -27,7 +28,12 @@ class LinkResult {
 /// The xcframework is copied with its symbolic links intact (macOS
 /// framework bundles rely on them) into a temporary sibling first and then
 /// renamed into place, so an interrupted copy never leaves a half-written
-/// framework that the build would pick up.
+/// framework that the build would pick up. A binary that is itself a
+/// symbolic link is copied from what it points to.
+///
+/// Nothing is copied when a drop directory leads outside the project
+/// through a symbolic link, or when the xcframework holds a symbolic link
+/// that leads outside it or a special file; see [copyTree].
 List<LinkResult> link(
   HuskSpec spec, {
   required Map<String, String> env,
@@ -57,7 +63,17 @@ LinkResult _linkXcframework(
       ok: false,
     );
   }
-  _replaceWith(found.path, p.join(spec.resolve(ios.dropDir), ios.xcframework));
+  if (_escapes(spec, ios.dropDir) case final problem?) {
+    return LinkResult('ios', problem, ok: false);
+  }
+  try {
+    _replaceWith(
+      _checkedSource(found.path),
+      p.join(spec.resolve(ios.dropDir), ios.xcframework),
+    );
+  } on UnsafeCopyException catch (e) {
+    return LinkResult('ios', 'not copied: ${e.message}', ok: false);
+  }
   return LinkResult('ios', 'copied ${_show(found.path)} -> ${ios.dropDir}/');
 }
 
@@ -76,12 +92,21 @@ LinkResult _linkAar(
     );
   }
   final source = found.$1.path;
+  if (_escapes(spec, android.dropDir) case final problem?) {
+    return LinkResult('android', problem, ok: false);
+  }
   final drop = spec.resolve(android.dropDir);
+  final String checked;
+  try {
+    checked = _checkedSource(source);
+  } on UnsafeCopyException catch (e) {
+    return LinkResult('android', 'not copied: ${e.message}', ok: false);
+  }
   // Drop older copies so Gradle cannot pick a stale version.
   for (final old in matchingAars(spec, drop)) {
     File(old).deleteSync();
   }
-  _replaceWith(source, p.join(drop, p.basename(source)));
+  _replaceWith(checked, p.join(drop, p.basename(source)));
   return LinkResult(
     'android',
     'copied ${_show(source)} -> ${android.dropDir}/',
@@ -119,26 +144,40 @@ List<String> unlink(HuskSpec spec) {
   return removed;
 }
 
-/// [path] relative to the working directory when that is short.
-String _show(String path) {
-  final cwd = Directory.current.path;
-  final ups = p.split(p.relative(path, from: cwd)).where((s) => s == '..');
-  return ups.length <= 2 ? displayPath(path, from: cwd) : path;
+/// A problem message when the drop directory [relative], or the deepest
+/// part of it that exists, resolves to a place outside the project. A
+/// committed `husk_vendor` symbolic link would otherwise make `link` write
+/// (and remove older AARs) wherever it points.
+String? _escapes(HuskSpec spec, String relative) {
+  var existing = spec.resolve(relative);
+  while (FileSystemEntity.typeSync(existing, followLinks: false) ==
+      FileSystemEntityType.notFound) {
+    existing = p.dirname(existing);
+  }
+  return isInsideReal(existing, spec.root)
+      ? null
+      : '$relative/ leads outside the project through a symbolic link; '
+            'remove the link and run link again';
 }
 
+/// [path] relative to the working directory, `/`-separated, so messages
+/// carry no home directory.
+String _show(String path) => displayPath(path, from: Directory.current.path);
+
 String _where(HuskSpec spec, Map<String, String> env, String? from) {
-  if (from != null) return from;
+  if (from != null) return _show(p.absolute(from));
   final value = env[spec.envVar];
   return value == null || value.isEmpty
       ? '(no --from and \$${spec.envVar} is not set)'
-      : '\$${spec.envVar} ($value)';
+      : '\$${spec.envVar}';
 }
 
-void _replaceWith(String source, String target) {
+/// Copies [checked], a result of [_checkedSource], to [target].
+void _replaceWith(String checked, String target) {
   final parent = Directory(p.dirname(target))..createSync(recursive: true);
   final temp = p.join(parent.path, '.${p.basename(target)}.husk-tmp');
   _delete(temp);
-  copyTree(source, temp);
+  _copy(checked, temp);
   _delete(target);
   final type = FileSystemEntity.typeSync(temp, followLinks: false);
   if (type == FileSystemEntityType.directory) {
@@ -161,26 +200,80 @@ void _delete(String path) {
   }
 }
 
-/// Copies [from] to [to] recursively.
+/// Thrown by [copyTree] for a tree that must not be copied.
+class UnsafeCopyException implements Exception {
+  /// Creates the exception.
+  UnsafeCopyException(this.message);
+
+  /// What is wrong, naming the offending entry inside the tree.
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// Copies [from] to [to] recursively. When [from] itself is a symbolic
+/// link, what it points to is copied.
 ///
-/// Symbolic links are recreated as links on macOS and Linux. On Windows,
-/// where creating links usually needs extra privileges, the link target is
-/// copied instead. File permission bits travel with each file copy.
-void copyTree(String from, String to) {
+/// Symbolic links inside the tree are recreated as links on macOS and
+/// Linux. On Windows, where creating links usually needs extra privileges,
+/// the link target is copied instead. File permission bits travel with each
+/// file copy.
+///
+/// Throws [UnsafeCopyException], before anything is written, when the tree
+/// holds a symbolic link that is absolute or leads outside the tree (a
+/// build would then pick up files from elsewhere on the machine), or a
+/// special file such as a FIFO, which would block the copy.
+void copyTree(String from, String to) => _copy(_checkedSource(from), to);
+
+/// [from], or what it points to when it is a symbolic link, after checking
+/// that the tree may be copied.
+String _checkedSource(String from) {
+  final source = FileSystemEntity.isLinkSync(from)
+      ? Link(from).resolveSymbolicLinksSync()
+      : from;
+  _checkTree(source, source);
+  return source;
+}
+
+void _checkTree(String path, String root) {
+  final shown = p.relative(path, from: p.dirname(root));
+  switch (FileSystemEntity.typeSync(path, followLinks: false)) {
+    case FileSystemEntityType.link:
+      final target = Link(path).targetSync();
+      final resolved = p.normalize(p.join(p.dirname(path), target));
+      if (p.isAbsolute(target) ||
+          (resolved != root && !p.isWithin(root, resolved))) {
+        throw UnsafeCopyException(
+          '$shown is a symbolic link that leads outside ${p.basename(root)}',
+        );
+      }
+    case FileSystemEntityType.directory:
+      for (final child in Directory(path).listSync(followLinks: false)) {
+        _checkTree(child.path, root);
+      }
+    case FileSystemEntityType.file:
+      break;
+    case FileSystemEntityType.notFound:
+      throw FileSystemException('does not exist', path);
+    default:
+      throw UnsafeCopyException('$shown is not a regular file');
+  }
+}
+
+void _copy(String from, String to) {
   switch (FileSystemEntity.typeSync(from, followLinks: false)) {
     case FileSystemEntityType.link:
       if (Platform.isWindows) {
-        copyTree(Link(from).resolveSymbolicLinksSync(), to);
+        _copy(Link(from).resolveSymbolicLinksSync(), to);
       } else {
         Link(to).createSync(Link(from).targetSync());
       }
     case FileSystemEntityType.directory:
       Directory(to).createSync(recursive: true);
       for (final child in Directory(from).listSync(followLinks: false)) {
-        copyTree(child.path, p.join(to, p.basename(child.path)));
+        _copy(child.path, p.join(to, p.basename(child.path)));
       }
-    case FileSystemEntityType.notFound:
-      throw FileSystemException('does not exist', from);
     default:
       File(from).copySync(to);
   }

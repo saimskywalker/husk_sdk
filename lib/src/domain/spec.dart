@@ -1,9 +1,8 @@
-import 'dart:io';
-
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
 import 'names.dart';
+import 'project_files.dart';
 
 /// Default spec file name, looked up in the project directory.
 const String specFileName = 'husk.yaml';
@@ -25,7 +24,7 @@ class SpecException implements Exception {
 /// Every path is stored in POSIX form relative to [root]; use [resolve] to
 /// turn one into a native absolute path.
 class HuskSpec {
-  /// Creates a spec. Use [HuskSpec.load] or [HuskSpec.parse] instead.
+  /// Creates a spec. Use [HuskSpec.fromYaml], or `loadSpec`, instead.
   HuskSpec({
     required this.root,
     required this.sdkName,
@@ -41,29 +40,16 @@ class HuskSpec {
     this.isNative = false,
   });
 
-  /// Reads and validates `husk.yaml` from [projectDir].
-  factory HuskSpec.load(String projectDir, {String? specPath}) {
-    final file = File(specPath ?? p.join(projectDir, specFileName));
-    if (!file.existsSync()) {
-      throw SpecException(
-        'No ${p.basename(file.path)} in ${p.normalize(p.absolute(projectDir))}. '
-        'Run `dart run husk_sdk init --sdk <Name>` to create one.',
-      );
-    }
-    return HuskSpec.parse(
-      file.readAsStringSync(),
-      root: p.normalize(p.absolute(projectDir)),
-      sourceName: file.path,
-    );
-  }
-
-  /// Parses [yamlText] as a spec for the project at [root].
+  /// Parses [yamlText] as a spec for the project at [root], an absolute
+  /// path.
   ///
-  /// Defaults that depend on the project (plugin name, Kotlin package) are
-  /// read from `pubspec.yaml` and the Gradle build file under [root].
-  factory HuskSpec.parse(
+  /// Defaults that depend on the project (plugin name, Kotlin package,
+  /// podspec) are read through [files]. To read `husk.yaml` and the project
+  /// from disk, use `loadSpec` or `parseSpec`.
+  factory HuskSpec.fromYaml(
     String yamlText, {
     required String root,
+    required ProjectFiles files,
     String sourceName = specFileName,
   }) {
     final Object? doc;
@@ -73,6 +59,9 @@ class HuskSpec {
       throw SpecException(
         '$specFileName: ${e.message} (${e.span?.start.line})',
       );
+    } on StackOverflowError {
+      // The YAML parser recurses once per nested flow collection.
+      throw SpecException('$specFileName: nested too deeply');
     }
     // Native mode wires a plain iOS or Android app: there is no Flutter
     // plugin, so no pubspec, method channel or Dart class.
@@ -90,7 +79,7 @@ class HuskSpec {
     final plugin = native
         ? null
         : top.child('plugin').optionalString(dartPackageName) ??
-              _pubspecName(root) ??
+              _pubspecName(files) ??
               (throw SpecException(
                 '$specFileName: plugin: not set and no pubspec.yaml name to default to',
               ));
@@ -109,11 +98,11 @@ class HuskSpec {
         '${lowerCamel(words)}Dir';
     final iosNode = top.child('ios');
     final ios = iosNode.isPresent
-        ? _ios(iosNode, root, sdkName, name, native: native)
+        ? _ios(iosNode, files, sdkName, name, native: native)
         : null;
     final androidNode = top.child('android');
     final android = androidNode.isPresent
-        ? _android(androidNode, root, words, native: native)
+        ? _android(androidNode, files, words, native: native)
         : null;
     if (ios == null && android == null) {
       throw SpecException(
@@ -295,7 +284,7 @@ class DartSpec {
 // reported for a spec with several problems stays the same.
 IosSpec _ios(
   _Node node,
-  String root,
+  ProjectFiles files,
   String sdkName,
   String plugin, {
   required bool native,
@@ -309,13 +298,13 @@ IosSpec _ios(
   final podspec = n.child('podspec');
   final skipPods =
       podspec.isPresent && (podspec.value == null || podspec.value == false);
-  final defaultPodspec = File(p.join(root, 'ios', '$plugin.podspec'));
+  final defaultPodspec = 'ios/$plugin.podspec';
   return IosSpec(
     packageDir: packageDir,
     podspec: native || skipPods
         ? null
         : podspec.optionalPath() ??
-              (defaultPodspec.existsSync() ? 'ios/$plugin.podspec' : null),
+              (files.fileExists(defaultPodspec) ? defaultPodspec : null),
     xcframework:
         n.child('xcframework').optionalString(xcframeworkName) ??
         '$sdkName.xcframework',
@@ -325,7 +314,7 @@ IosSpec _ios(
 
 AndroidSpec _android(
   _Node node,
-  String root,
+  ProjectFiles files,
   List<String> words, {
   required bool native,
 }) {
@@ -351,7 +340,7 @@ AndroidSpec _android(
     maven: maven,
     kotlinPackage:
         n.child('package').optionalString(kotlinPackagePattern) ??
-        _gradleNamespace(p.join(root, p.joinAll(p.posix.split(moduleDir)))) ??
+        _gradleNamespace(files, moduleDir) ??
         (throw SpecException(
           '$specFileName: android.package: not set and no `namespace` '
           'found in $moduleDir/build.gradle(.kts)',
@@ -379,17 +368,19 @@ MavenSpec _maven(_Node m, List<String> words) => MavenSpec(
       .optionalString(gradlePropertyPattern),
 );
 
-String? _pubspecName(String root) {
-  final file = File(p.join(root, 'pubspec.yaml'));
-  if (!file.existsSync()) return null;
+String? _pubspecName(ProjectFiles files) {
+  final text = files.readText('pubspec.yaml');
+  if (text == null) return null;
   try {
-    if (loadYaml(file.readAsStringSync()) case {
+    if (loadYaml(text) case {
       'name': final String name,
     } when dartPackageName.hasMatch(name)) {
       return name;
     }
   } on YamlException {
     // No usable name: the caller asks for `plugin:`.
+  } on StackOverflowError {
+    // Likewise.
   }
   return null;
 }
@@ -399,11 +390,10 @@ final _namespace = RegExp(
   multiLine: true,
 );
 
-String? _gradleNamespace(String moduleDir) {
+String? _gradleNamespace(ProjectFiles files, String moduleDir) {
   for (final name in const ['build.gradle.kts', 'build.gradle']) {
-    final file = File(p.join(moduleDir, name));
-    if (file.existsSync()) {
-      return _namespace.firstMatch(file.readAsStringSync())?.group(1);
+    if (files.readText('$moduleDir/$name') case final text?) {
+      return _namespace.firstMatch(text)?.group(1);
     }
   }
   return null;

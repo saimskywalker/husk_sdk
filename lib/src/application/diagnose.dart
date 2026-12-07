@@ -1,16 +1,17 @@
-import 'dart:io';
-
 import 'package:path/path.dart' as p;
 
-import 'inspect/aar.dart';
-import 'inspect/macho.dart';
-import 'inspect/xcframework.dart';
-import 'locate.dart';
-import 'names.dart';
-import 'output.dart';
-import 'report.dart';
-import 'spec.dart';
-import 'templates.dart';
+import '../domain/names.dart';
+import '../domain/project_files.dart';
+import '../domain/report.dart';
+import '../domain/spec.dart';
+import '../formats/macho.dart';
+import '../generate/templates.dart';
+import '../infrastructure/aar.dart';
+import '../infrastructure/disk_files.dart';
+import '../infrastructure/git.dart';
+import '../infrastructure/locate.dart';
+import '../infrastructure/plan_writer.dart';
+import '../infrastructure/xcframework.dart';
 
 /// Platforms `check --require-sdk` can insist on.
 const List<String> platforms = ['ios', 'android'];
@@ -21,12 +22,15 @@ List<Section> diagnose(
   required Map<String, String> env,
   String? from,
   Set<String> requireSdk = const {},
-}) => [
-  if (spec.ios != null) _ios(spec, env, from, requireSdk),
-  if (spec.android != null) _android(spec, env, from, requireSdk),
-  _generated(spec),
-  ?_git(spec),
-];
+}) {
+  final files = DiskProjectFiles(spec.root);
+  return [
+    if (spec.ios != null) _ios(spec, files, env, from, requireSdk),
+    if (spec.android != null) _android(spec, files, env, from, requireSdk),
+    _generated(spec, files),
+    ?_git(spec),
+  ];
+}
 
 /// The finding for a vendor binary that was not found.
 Finding _notFound(
@@ -49,6 +53,7 @@ Finding _notFound(
 
 Section _ios(
   HuskSpec spec,
+  ProjectFiles files,
   Map<String, String> env,
   String? from,
   Set<String> requireSdk,
@@ -96,9 +101,8 @@ Section _ios(
   }
   // Native mode generates the whole Package.swift and has no channel.
   if (spec.isNative) return s;
-  final manifest = File(spec.resolve(ios.manifest));
-  if (manifest.existsSync()) {
-    final text = manifest.readAsStringSync();
+  if (files.fileExists(ios.manifest)) {
+    final text = files.readText(ios.manifest) ?? '';
     if (!text.contains('name: "${ios.target}"')) {
       s.add(
         Level.warning,
@@ -110,7 +114,7 @@ Section _ios(
   } else {
     s.add(Level.info, 'no ${ios.manifest}: CocoaPods only');
   }
-  if (ios.podspec != null && !File(spec.resolve(ios.podspec!)).existsSync()) {
+  if (ios.podspec != null && !files.fileExists(ios.podspec!)) {
     s.add(Level.error, '${ios.podspec} does not exist');
   }
   _wiring(
@@ -127,6 +131,7 @@ Section _ios(
 
 Section _android(
   HuskSpec spec,
+  ProjectFiles files,
   Map<String, String> env,
   String? from,
   Set<String> requireSdk,
@@ -143,7 +148,7 @@ Section _android(
       url == null
           ? '\$${maven.urlEnv} not set: builds use the stub unless the Gradle '
                 'property ${maven.urlProperty} is set'
-          : 'repository from \$${maven.urlEnv}: $url',
+          : 'repository from \$${maven.urlEnv}: ${redactUrl(url)}',
     );
   } else {
     final found = locateAar(spec, env, from: from);
@@ -185,8 +190,8 @@ Section _android(
       _compareVersion(s, spec, info.version);
     }
   }
-  final build = gradleBuildFile(spec);
-  if (!File(spec.resolve(build)).existsSync()) {
+  final build = gradleBuildFile(spec, files);
+  if (!files.fileExists(build)) {
     s.add(Level.error, '$build does not exist');
   }
   if (spec.isNative) return s;
@@ -224,26 +229,16 @@ void _wiring(
   required String display,
   required String skip,
 }) {
-  final root = Directory(spec.resolve(dir));
-  if (root.existsSync()) {
-    for (final e in root.listSync(recursive: true, followLinks: false)) {
-      if (e is! File ||
-          !extensions.contains(p.extension(e.path)) ||
-          p.basename(e.path) == skip) {
-        continue;
-      }
-      try {
-        if (e.readAsStringSync().contains(call)) {
-          s.add(
-            Level.ok,
-            'channel registered in ${displayPath(e.path, from: spec.root)}',
-          );
-          return;
-        }
-      } on FileSystemException {
-        continue;
-      }
-    }
+  final found = findFileContaining(
+    spec.root,
+    dir,
+    extensions: extensions,
+    text: call,
+    skip: skip,
+  );
+  if (found != null) {
+    s.add(Level.ok, 'channel registered in $found');
+    return;
   }
   s.add(
     Level.error,
@@ -252,10 +247,10 @@ void _wiring(
   );
 }
 
-Section _generated(HuskSpec spec) {
+Section _generated(HuskSpec spec, ProjectFiles files) {
   final s = Section('Generated files');
   const regenerate = '(run `dart run husk_sdk generate`)';
-  for (final o in applyPlan(spec.root, planFiles(spec), dryRun: true)) {
+  for (final o in applyPlan(spec.root, planFiles(spec, files), dryRun: true)) {
     final (level, message) = switch (o.status) {
       FileStatus.unchanged => (Level.ok, 'up to date: ${o.path}'),
       FileStatus.created => (Level.error, 'missing: ${o.path} $regenerate'),
@@ -270,21 +265,8 @@ Section _generated(HuskSpec spec) {
 /// Reports vendor binaries tracked by git. Returns null outside a git
 /// work tree or without git.
 Section? _git(HuskSpec spec) {
-  final ProcessResult result;
-  try {
-    result = Process.runSync('git', [
-      'ls-files',
-      '-z',
-      '--',
-      '.',
-    ], workingDirectory: spec.root);
-  } on ProcessException {
-    return null;
-  }
-  if (result.exitCode != 0) return null;
-  final tracked = (result.stdout as String)
-      .split('\x00')
-      .where((f) => f.isNotEmpty);
+  final tracked = trackedFiles(spec.root);
+  if (tracked == null) return null;
   final aar = spec.android?.aar;
   final aarPattern = aar == null ? null : RegExp(globToRegExpSource(aar));
   final xcName = spec.ios?.xcframework;
@@ -310,4 +292,16 @@ Section? _git(HuskSpec spec) {
     );
   }
   return s;
+}
+
+/// The scheme, host and port of [url]. A repository URL from the
+/// environment can carry a user name, a token in the path or query, or a
+/// password, and reports end up in CI logs.
+String redactUrl(String url) {
+  final uri = Uri.tryParse(url.trim());
+  if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
+    return '(set, not shown)';
+  }
+  return '${uri.scheme}://${uri.host}${uri.hasPort ? ':${uri.port}' : ''}'
+      '${uri.path.length > 1 || uri.hasQuery || uri.userInfo.isNotEmpty ? ' (rest not shown)' : ''}';
 }

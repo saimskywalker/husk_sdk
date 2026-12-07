@@ -1,36 +1,32 @@
 # husk_sdk
 
-**Status:** actively maintained. Bug reports, pull requests and feature ideas are welcome.
+**Build a Flutter plugin, or a plain iOS or Android app, with or without a
+closed-source native SDK.**
 
-Build a Flutter plugin or app, or a plain iOS or Android app, **with or
-without** a closed-source native SDK.
+Some native SDKs come as a binary you may not commit, publish or download in
+CI: an `.xcframework` for iOS and an `.aar` (or a private Maven artifact) for
+Android. The project still has to build for contributors, forks and CI that
+do not have it, and link the real SDK on the machines that do. husk_sdk is a
+Dart command that reads a small `husk.yaml` and generates the SwiftPM,
+CocoaPods, Gradle, Swift, Kotlin and Dart wiring for both cases, plus a
+`check` for CI. The native build decides on the machine that runs it, so the
+generated files are committed once and the vendor binary never is.
 
-Some native SDKs come as a binary you may not commit, publish or download
-in CI: an `.xcframework` for iOS and an `.aar` (or a private Maven
-artifact) for Android, with a licence, a size or credentials in the way.
-The project still has to build and test for contributors, forks and CI that
-do not have the binary, and link the real SDK on the machines that do.
-Dart code needs to know at runtime which kind of build it is running in.
+[![pub version](https://img.shields.io/pub/v/husk_sdk.svg)](https://pub.dev/packages/husk_sdk)
+[![pub points](https://img.shields.io/pub/points/husk_sdk)](https://pub.dev/packages/husk_sdk/score)
+[![CI](https://github.com/saimskywalker/husk_sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/saimskywalker/husk_sdk/actions/workflows/ci.yml)
+[![Dart](https://img.shields.io/badge/dart-%E2%89%A5%203.8-0175C2?logo=dart)](https://dart.dev/get-dart)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/saimskywalker/husk_sdk/blob/main/LICENSE)
 
-husk_sdk is a Dart command line tool that generates that wiring from a
-small `husk.yaml`:
+![iOS](https://img.shields.io/badge/iOS-xcframework%20%C2%B7%20SwiftPM%20%C2%B7%20CocoaPods-black?logo=apple)
+![Android](https://img.shields.io/badge/Android-AAR%20%C2%B7%20Maven-3DDC84?logo=android&logoColor=white)
+![runs offline](https://img.shields.io/badge/network-none-success)
 
-- **SwiftPM:** a block in the plugin's `Package.swift` that adds a
-  `binaryTarget` when the xcframework is found, and a shim target either way;
-- **CocoaPods:** a block in the podspec that sets `vendored_frameworks` when
-  the xcframework is found;
-- **Gradle:** `husk.gradle`, which links the AAR (or a Maven artifact) when
-  found and compiles a stub source set otherwise;
-- **Dart:** `AcmeWidgetSdkHusk.isAvailable()`, answered by generated Swift
-  and Kotlin method channel handlers from what the native build linked;
-- **CI:** `doctor` explains what was found (slices, architectures, version,
-  static or dynamic, AAR manifest), `check` exits 0, 1 or 2.
+![husk_sdk in a terminal: check fails because the SDK is missing, link copies the xcframework and the AAR, check passes](https://raw.githubusercontent.com/saimskywalker/husk_sdk/main/doc/images/terminal.png)
 
-The decision is made by the native build on the machine that runs it, so
-the generated files are committed once and work everywhere. The vendor
-binary is never committed.
+<sub>`check` and `link` on [example/acme_widget](https://github.com/saimskywalker/husk_sdk/tree/main/example/acme_widget), a plugin that wraps an invented SDK.</sub>
 
-husk_sdk is the successor to `imaji_binary_sdk`.
+[Install](#install) · [What it generates](#what-it-generates) · [Commands](#commands) · [husk.yaml](#huskyaml) · [CI](#in-ci) · [Your data](#your-data) · [Upgrading to 0.3](#upgrading-to-03) · [Contributing](#contributing)
 
 ## Install
 
@@ -38,36 +34,22 @@ In the plugin (or app) that wraps the SDK:
 
 ```bash
 dart pub add --dev husk_sdk
+dart run husk_sdk init --sdk AcmeWidgetSDK --sdk-version 3.2.0 --aar 'acme-widget-*.aar'
+dart run husk_sdk generate
 ```
 
-Requirements: Dart 3.8 or later for the tool. The generated files target
-Flutter's plugin layout with Swift Package Manager and/or CocoaPods on iOS
-and the Android Gradle Plugin with Kotlin on Android, or, in native mode, an
-app that uses a local Swift package and an Android app module.
+Needs Dart 3.8 or newer; CI tests 3.8.0 and a current stable on Linux. The
+generated files target Flutter's plugin layout (Swift Package Manager and/or
+CocoaPods, Android Gradle Plugin with Kotlin) or, in
+[native mode](#native-apps-no-flutter), an app with a local Swift package and
+an Android app module.
 
-## A real run
-
-The [example](example/) is a plugin made with `flutter create
---template=plugin` that wraps **AcmeWidgetSDK**, a fake SDK built locally by
-`example/fake_vendor_sdk/build.sh` (a static xcframework with device and
-simulator slices, and an AAR with one class). Everything below was run in
-`example/acme_widget`.
-
-### 1. Describe the SDK
+On a plugin made with `flutter create --template=plugin`, those two commands
+print:
 
 ```text
-$ dart run husk_sdk init --sdk AcmeWidgetSDK --sdk-version 3.2.0 --aar 'acme-widget-*.aar'
 Wrote husk.yaml.
 Next: dart run husk_sdk generate
-```
-
-`husk.yaml` sets only what you passed; every default is written next to it
-as a comment ([see the file](example/acme_widget/husk.yaml)).
-
-### 2. Generate
-
-```text
-$ dart run husk_sdk generate
 husk_sdk generate: AcmeWidgetSDK
   updated      ios/acme_widget/Package.swift
   created      ios/acme_widget/Sources/AcmeWidgetSDKHusk/AcmeWidgetSDKHusk.swift
@@ -86,252 +68,75 @@ Wire the generated channel into the plugin class:
   Android: call AcmeWidgetSDKHuskChannel.attach(binding.binaryMessenger) in onAttachedToEngine (and detach in onDetachedFromEngine)
 ```
 
-Then add the one line per platform it asks for:
+Add those two calls, commit everything, and the plugin builds without the
+SDK. Running `generate` again changes nothing.
 
-```swift
-// ios/acme_widget/Sources/acme_widget/AcmeWidgetPlugin.swift, register(with:)
-AcmeWidgetSDKHuskChannel.register(with: registrar)
-```
+## What it generates
 
-```kotlin
-// android/src/main/kotlin/.../AcmeWidgetPlugin.kt
-AcmeWidgetSDKHuskChannel.attach(binding.binaryMessenger)   // onAttachedToEngine
-AcmeWidgetSDKHuskChannel.detach(binding.binaryMessenger)   // onDetachedFromEngine
-```
-
-### 3. Without the SDK
-
-```text
-$ dart run husk_sdk doctor
-husk_sdk doctor: AcmeWidgetSDK (plugin acme_widget)
-
-iOS: AcmeWidgetSDK.xcframework
-  info  not found: builds use the AcmeWidgetSDKHusk stub
-         looked in $ACME_WIDGET_SDK_DIR (not set) and ios/acme_widget/husk_vendor/
-  ok    channel registered in ios/acme_widget/Sources/acme_widget/AcmeWidgetPlugin.swift
-
-Android: acme-widget-*.aar
-  info  not found: builds use the AcmeWidgetSDKHusk stub
-         looked in $ACME_WIDGET_SDK_DIR (not set) and android/husk_vendor/; Gradle also reads the property acmeWidgetSdkDir
-  ok    channel registered in android/src/main/kotlin/com/example/acme_widget/AcmeWidgetPlugin.kt
-
-Generated files
-  ok    up to date: ios/acme_widget/Package.swift
-  ok    up to date: ios/acme_widget/Sources/AcmeWidgetSDKHusk/AcmeWidgetSDKHusk.swift
-  ok    up to date: ios/acme_widget/Sources/acme_widget/AcmeWidgetSDKHuskChannel.swift
-  ok    up to date: ios/acme_widget.podspec
-  ok    up to date: android/husk.gradle
-  ok    up to date: android/build.gradle.kts
-  ok    up to date: android/src/main/kotlin/com/example/acme_widget/AcmeWidgetSDKHuskChannel.kt
-  ok    up to date: android/src/husk/linked/kotlin/com/example/acme_widget/AcmeWidgetSDKHusk.kt
-  ok    up to date: android/src/husk/stub/kotlin/com/example/acme_widget/AcmeWidgetSDKHusk.kt
-  ok    up to date: lib/src/acme_widget_sdk_husk.g.dart
-  ok    up to date: .gitignore
-
-Git
-  ok    no vendor binaries are tracked
-
-0 errors, 0 warnings.
-```
-
-`flutter build ios --simulator` and `flutter build apk --debug` both
-succeed. The built apps contain the stub and no vendor code, and
-`AcmeWidgetSdkHusk.isAvailable()` answers `false`.
-
-### 4. With the SDK
-
-```text
-$ dart run husk_sdk link --from ../fake_vendor_sdk/dist --clear-swiftpm-cache
-ios      copied ../fake_vendor_sdk/dist/AcmeWidgetSDK.xcframework -> ios/acme_widget/husk_vendor/
-android  copied ../fake_vendor_sdk/dist/acme-widget-3.2.0.aar -> android/husk_vendor/
-
-Cleared the Swift Package Manager manifest cache (~/Library/Caches/org.swift.swiftpm/manifests).
-CocoaPods: run `pod install` in the app's ios/ folder.
-```
-
-```text
-$ dart run husk_sdk doctor
-husk_sdk doctor: AcmeWidgetSDK (plugin acme_widget)
-
-iOS: AcmeWidgetSDK.xcframework
-  ok    found via ios/acme_widget/husk_vendor/
-         ios/acme_widget/husk_vendor/AcmeWidgetSDK.xcframework
-         version 3.2.0, static
-         ios-arm64_x86_64-simulator     ios simulator   arm64 x86_64
-         ios-arm64                      ios             arm64
-  ok    version matches husk.yaml (3.2.0)
-  ok    channel registered in ios/acme_widget/Sources/acme_widget/AcmeWidgetPlugin.swift
-
-Android: acme-widget-*.aar
-  ok    found via android/husk_vendor/
-         android/husk_vendor/acme-widget-3.2.0.aar
-         version 3.2.0, package com.acme.widget, minSdk 21
-  ok    version matches husk.yaml (3.2.0)
-  ok    channel registered in android/src/main/kotlin/com/example/acme_widget/AcmeWidgetPlugin.kt
-
-Generated files
-  ok    up to date: ios/acme_widget/Package.swift
-  ok    up to date: ios/acme_widget/Sources/AcmeWidgetSDKHusk/AcmeWidgetSDKHusk.swift
-  ok    up to date: ios/acme_widget/Sources/acme_widget/AcmeWidgetSDKHuskChannel.swift
-  ok    up to date: ios/acme_widget.podspec
-  ok    up to date: android/husk.gradle
-  ok    up to date: android/build.gradle.kts
-  ok    up to date: android/src/main/kotlin/com/example/acme_widget/AcmeWidgetSDKHuskChannel.kt
-  ok    up to date: android/src/husk/linked/kotlin/com/example/acme_widget/AcmeWidgetSDKHusk.kt
-  ok    up to date: android/src/husk/stub/kotlin/com/example/acme_widget/AcmeWidgetSDKHusk.kt
-  ok    up to date: lib/src/acme_widget_sdk_husk.g.dart
-  ok    up to date: .gitignore
-
-Git
-  ok    no vendor binaries are tracked
-
-0 errors, 0 warnings.
-```
-
-Builds now link the vendor binary (for CocoaPods, after `pod install`),
-`isAvailable()` answers `true`, and the example's greeting comes from the
-SDK.
-
-### 5. In CI
-
-`check` passes with the SDK linked, and fails once it is gone if the
-pipeline requires it:
-
-```text
-$ dart run husk_sdk check --require-sdk ios --require-sdk android
-husk_sdk check: AcmeWidgetSDK (plugin acme_widget)
-
-0 errors, 0 warnings.
-$ echo $?
-0
-
-$ dart run husk_sdk check --require-sdk ios
-husk_sdk check: AcmeWidgetSDK (plugin acme_widget)
-
-iOS: AcmeWidgetSDK.xcframework
-  error not found: builds use the AcmeWidgetSDKHusk stub
-         looked in $ACME_WIDGET_SDK_DIR (not set) and ios/acme_widget/husk_vendor/
-
-1 error, 0 warnings.
-$ echo $?
-1
-```
-
-### Verified builds
-
-The example app, `example/acme_widget/example`, built on macOS with
-Flutter 3.47.7, Xcode 27.2, CocoaPods 1.16.2 and Android Gradle Plugin
-9.1.0. "Vendor code" means the fake SDK's code was found in the built app
-(`strings` on the iOS binary, the dex files of the APK).
-
-| Build | Without the SDK | With the SDK |
+| Piece | With the binary | Without it |
 |---|---|---|
-| iOS simulator, Swift Package Manager (debug, no codesign) | builds, stub only | builds, vendor code linked (via `husk_vendor/` and via `$ACME_WIDGET_SDK_DIR`) |
-| iOS simulator, CocoaPods (debug, no codesign) | builds, stub only | builds, vendor code linked (via `husk_vendor/`, after `pod install`) |
-| Android APK (debug) | builds, no vendor classes | builds, vendor classes in the dex (via `husk_vendor/`, `$ACME_WIDGET_SDK_DIR` and `-P acmeWidgetSdkDir=...`) |
+| **SwiftPM**: a block in `Package.swift` | adds a `binaryTarget` and defines `HUSK_ACMEWIDGETSDK` | builds the `AcmeWidgetSDKHusk` stub target |
+| **CocoaPods**: a block in the podspec | sets `vendored_frameworks` | nothing |
+| **Gradle**: `husk.gradle`, applied from the build file | depends on the AAR (or Maven artifact), compiles `src/husk/linked/kotlin` | compiles `src/husk/stub/kotlin` |
+| **Dart**: `AcmeWidgetSdkHusk.isAvailable()` | `true` | `false`, also on web, desktop and in widget tests |
 
-Each "with" build was followed by an `unlink` and a stub build again. The
-CocoaPods builds used a separate app with Swift Package Manager turned off
-(`flutter: config: enable-swift-package-manager: false`). CI repeats the
-Android pair on every push and the iOS pair on `main`.
-
-## Writing code against the SDK
-
-**Swift.** The compilation condition `HUSK_ACMEWIDGETSDK` is defined on the
-plugin target only when the xcframework was linked:
+Write code that touches the vendor API behind the compilation condition in
+Swift, and in the `linked`/`stub` twin directories in Kotlin, which has no
+`#if`:
 
 ```swift
 #if HUSK_ACMEWIDGETSDK
 import AcmeWidgetSDK
 #endif
-
-case "greeting":
-  #if HUSK_ACMEWIDGETSDK
-  result(AcmeWidget.greeting(for: name))
-  #else
-  result(FlutterError(code: "vendor_sdk_missing", message: nil, details: nil))
-  #endif
 ```
-
-**Kotlin.** Kotlin has no `#if`, so `husk.gradle` adds one of two source
-directories. Keep code that touches the vendor API in
-`android/src/husk/linked/kotlin/` and a stub with the same signatures in
-`android/src/husk/stub/kotlin/`:
 
 ```kotlin
 // src/husk/linked/kotlin/com/example/acme_widget/AcmeGreeter.kt
 internal object AcmeGreeter {
     fun greeting(name: String): String? = com.acme.widget.AcmeWidget.greeting(name)
 }
-
 // src/husk/stub/kotlin/com/example/acme_widget/AcmeGreeter.kt
 internal object AcmeGreeter {
     fun greeting(name: String): String? = null
 }
 ```
 
-**Dart.**
+In widget tests, mock the `<plugin>/husk` channel and call
+`AcmeWidgetSdkHusk.resetForTesting()` between tests. Files husk_sdk owns
+start with `// GENERATED by husk_sdk`; edits to your files stay between
+`BEGIN husk_sdk` and `END husk_sdk` markers, and CRLF files stay CRLF.
+[doc/how-it-works.md](https://github.com/saimskywalker/husk_sdk/blob/main/doc/how-it-works.md) explains each file.
 
-```dart
-if (await AcmeWidgetSdkHusk.isAvailable()) {
-  // The native SDK is linked into this build.
-}
-```
+### Getting the binary to the build
 
-`isAvailable()` is `false` on platforms without a native handler (web,
-desktop, unit tests). In widget tests, mock the `<plugin>/husk` channel and
-call `AcmeWidgetSdkHusk.resetForTesting()` between tests.
-
-## Native apps (no Flutter)
-
-For a plain iOS or Android app, run `init --native`, which writes
-`mode: native` into `husk.yaml`. There is no pubspec, method channel or Dart
-class, so `plugin`, `channel`, `dart`, `ios.podspec`, `ios.target` and
-`android.source_dir` do not apply. `generate` writes:
-
-- **iOS:** `ios/AcmeWidgetSDKHusk/Package.swift`, a standalone Swift
-  package. Add it to the app as a local package and depend on its
-  `AcmeWidgetSDKHusk` library. The vendor `binaryTarget` is added only when
-  the xcframework is found. `AcmeWidgetSDKHusk.isAvailable` tells the app
-  which build it is, and Swift files you add to
-  `Sources/AcmeWidgetSDKHusk/` can call the SDK inside
-  `#if HUSK_ACMEWIDGETSDK`.
-- **Android:** `android/app/husk.gradle`, applied from the app module's
-  build file. It links the AAR file (or the Maven artifact) when found and
-  compiles `src/husk/stub/kotlin` otherwise. `AcmeWidgetSDKHusk.IS_AVAILABLE`
-  is the Kotlin answer, and the `linked`/`stub` twins work as above.
-
-Apply `husk.gradle` to an app module: it depends on the AAR file directly,
-which works with settings that forbid project repositories, but not in a
-library module that is packaged as an AAR. A Maven SDK adds its repository
-to the project, which Gradle refuses when settings forbid project
-repositories (`FAIL_ON_PROJECT_REPOS`, the Android Studio default); declare
-that repository under `dependencyResolutionManagement` instead. `link` and
-`unlink` work as for a plugin; `doctor` and `check` skip the plugin-only
-checks. [example/native_app](example/native_app/) builds both ways in CI.
-
-## Getting the binary to the build
+The first place that has it wins:
 
 | | iOS, SwiftPM | iOS, CocoaPods | Android |
 |---|---|---|---|
-| 1 | | | Gradle property (`-P acmeWidgetSdkDir=...`, `gradle.properties`) |
+| 1 | | | Gradle property (`-P acmeWidgetSdkDir=...`) |
 | 2 | `$ACME_WIDGET_SDK_DIR` | | `$ACME_WIDGET_SDK_DIR` |
 | 3 | `ios/<plugin>/husk_vendor/` | `ios/<plugin>/husk_vendor/` | `android/husk_vendor/` |
 
-`dart run husk_sdk link --from <dir>` (or with `$ACME_WIDGET_SDK_DIR` set)
-copies the binaries into the git-ignored `husk_vendor/` folders, which
-every build reads, the Xcode app included. `unlink` removes them. `HUSK_SDK_DISABLE=1`
-forces the stub. A pipeline that downloads the SDK from a private store
-typically runs:
+`link` copies the binaries into the git-ignored `husk_vendor/` folders, which
+every build reads; `unlink` removes them; `HUSK_SDK_DISABLE=1` forces the
+stub. After either, Swift Package Manager may reuse a cached manifest (pass
+`--clear-swiftpm-cache`) and CocoaPods needs `pod install`; see
+[doc/traps.md](https://github.com/saimskywalker/husk_sdk/blob/main/doc/traps.md).
 
-```bash
-dart run husk_sdk link --from "$RUNNER_TEMP/vendor"
-dart run husk_sdk check --require-sdk ios --require-sdk android
-```
+### Native apps (no Flutter)
 
-After linking or unlinking, Swift Package Manager may reuse a cached
-manifest (pass `--clear-swiftpm-cache`) and CocoaPods needs `pod install`;
-see [doc/traps.md](doc/traps.md).
+`init --native` writes `mode: native`. `generate` then writes a standalone
+Swift package, `ios/AcmeWidgetSDKHusk/Package.swift` (add it to the app as a
+local package; `AcmeWidgetSDKHusk.isAvailable` answers in Swift), and
+`android/app/husk.gradle` for the app module (`AcmeWidgetSDKHusk.IS_AVAILABLE`
+in Kotlin). There is no channel or Dart class, so `plugin`, `channel`, `dart`,
+`ios.podspec`, `ios.target` and `android.source_dir` do not apply. Apply
+`husk.gradle` to an app module, not a library that is packaged as an AAR. A
+Maven SDK adds its repository to the project, which settings with
+`FAIL_ON_PROJECT_REPOS` refuse; declare it under
+`dependencyResolutionManagement` instead.
+[example/native_app](https://github.com/saimskywalker/husk_sdk/tree/main/example/native_app)
+builds both ways in CI.
 
 ## Commands
 
@@ -341,21 +146,43 @@ dart run husk_sdk [-C <dir>] <command> [options]
 
 | Command | What it does | Exit codes |
 |---|---|---|
-| `init --sdk <Name>` | Writes a commented `husk.yaml`. Options: `--sdk-version`, `--aar`, `--android-package`, `--[no-]ios`, `--[no-]android`, `--native`, `--force`. | 0, 1 if it exists, 2 |
-| `generate` | Writes or updates the generated files. `--dry-run`, `--force` (overwrite files without the generated header). | 0, 1 if a file cannot be updated, 2 |
-| `link` | Copies the binaries into `husk_vendor/`. `--from <dir>`, `--clear-swiftpm-cache`. | 0, 1 if nothing found, 2 |
-| `unlink` | Deletes the `husk_vendor/` folders. `--clear-swiftpm-cache`. | 0, 2 |
-| `doctor` | Prints everything it found. `--from <dir>`, `--json`. | 0, 2 |
-| `check` | Prints warnings and errors. `--from <dir>`, `--require-sdk ios\|android` (repeatable), `--json`. | 0 fine, 1 errors, 2 usage or `husk.yaml` error |
+| `init --sdk <Name>` | Writes a commented `husk.yaml`. `--sdk-version`, `--aar`, `--android-package`, `--[no-]ios`, `--[no-]android`, `--native`, `--force`. | `0`, `1` if it exists, `2` |
+| `generate` | Writes or updates the generated files. `--dry-run`, `--force` (overwrite files without the generated header). | `0`, `1` if a file cannot be updated, `2` |
+| `link` | Copies the binaries into `husk_vendor/`. `--from <dir>`, `--clear-swiftpm-cache`. | `0`, `1` when no platform was linked, `2` |
+| `unlink` | Deletes the `husk_vendor/` folders. `--clear-swiftpm-cache`. | `0`, `2` |
+| `doctor` | Prints everything it found. `--from <dir>`, `--json`. | `0`, `2` |
+| `check` | Prints warnings and errors. `--from <dir>`, `--require-sdk ios\|android` (repeatable), `--json`. | `0` fine, `1` errors, `2` |
 
-`--json` prints `{"schemaVersion":1,"sections":[{"title","findings":[{"level","message","detail"}]}],"exitCode"}`. `exitCode` is the code `check` would use (0 or 1). `doctor` still exits 0.
+`2` always means bad arguments, a missing project directory or an invalid
+`husk.yaml`. Any command exits `1` when a file it needs cannot be read or
+written. `--version` prints the version.
 
-`check` fails when a generated file is missing or out of date, a plugin
-class does not register the generated channel, a found binary is broken
-(no device or simulator slice, no `AndroidManifest.xml`), its version does
-not match `sdk.version`, or a vendor binary is tracked by git.
+`check` fails when a generated file is missing or out of date, a plugin class
+does not call the generated channel, a binary it found is broken (no device
+or simulator slice, no `AndroidManifest.xml`) or its version differs from
+`sdk.version`, or a vendor binary is tracked by git. `doctor` also shows what
+it found; the iOS part, with the SDK linked in the example:
+
+```text
+iOS: AcmeWidgetSDK.xcframework
+  ok    found via ios/acme_widget/husk_vendor/
+         ios/acme_widget/husk_vendor/AcmeWidgetSDK.xcframework
+         version 3.2.0, static
+         ios-arm64                      ios             arm64
+         ios-arm64_x86_64-simulator     ios simulator   arm64 x86_64
+  ok    version matches husk.yaml (3.2.0)
+  ok    channel registered in ios/acme_widget/Sources/acme_widget/AcmeWidgetPlugin.swift
+
+```
+
+`--json` prints the same report as one line:
+`{"schemaVersion":1,"sections":[{"title","findings":[{"level","message","detail"}]}],"exitCode"}`,
+where `exitCode` is what `check` would return.
 
 ## husk.yaml
+
+Only `sdk.name` is required. Every other value below is the default for this
+SDK name and plugin; `init` writes them as comments.
 
 ```yaml
 mode: plugin                   # or native: a plain iOS/Android app
@@ -389,33 +216,133 @@ dart:
   class: AcmeWidgetSdkHusk
 ```
 
-All values above except `sdk.name` are the defaults for this SDK name and
-plugin. Paths are relative to `husk.yaml` and may use `/` or `\`.
+Paths are relative to `husk.yaml`, may use `/` or `\`, and must stay inside
+the project. Unknown keys, and values that would need escaping in generated
+Swift, Ruby, Groovy, Kotlin or Dart, are rejected with exit code `2`.
 
-## Generated files
+## In CI
 
-Owned files start with `// GENERATED by husk_sdk` and are rewritten as a
-whole. Edits to files you own are confined to a `BEGIN husk_sdk` /
-`END husk_sdk` block. Output is deterministic, a second `generate` changes
-nothing, files are only written when their content changes, and CRLF files
-stay CRLF. Commit all of it. [doc/how-it-works.md](doc/how-it-works.md)
-explains each file.
+A pipeline that fetches the SDK from a private store links it and insists on
+it; one without it checks that the generated files are current:
 
-## Limits and plan
+```bash
+dart run husk_sdk link --from "$RUNNER_TEMP/vendor"
+dart run husk_sdk check --require-sdk ios --require-sdk android
+# without the SDK: generated files and wiring only
+dart run husk_sdk check
+```
 
-- One SDK per `husk.yaml`. Several SDKs mean several plugins, or a future
-  list form of the spec.
-- iOS binaries must be xcframeworks; plain `.framework` and `.a` files are
-  not handled.
-- Android, iOS only: no macOS, Windows or Linux desktop targets yet.
-- The Maven mode is covered by tests of the generated script, not by a
-  build against a real repository in this repository's CI.
+This repository's CI builds the example app for Android on every push and
+for the iOS simulator on `main`, each without and with the fake SDK, and
+checks the built app for the vendor's code (Flutter 3.47.7;
+[ci.yml](https://github.com/saimskywalker/husk_sdk/blob/main/.github/workflows/ci.yml)).
+
+## Your data
+
+husk_sdk runs in CI next to SDK credentials and on vendor files you did not
+make, so it is careful with both:
+
+- **Offline.** No network requests, no telemetry, no update check. A test
+  fails the build if code that opens a connection is added. The only
+  process it starts is `git ls-files`, in the project.
+- **Writes only** the generated files, `husk.yaml` (`init`) and the
+  `husk_vendor/` folders. `link` refuses a `husk_vendor` symbolic link that
+  leads outside the project. `--clear-swiftpm-cache` deletes Swift Package
+  Manager's manifest cache under `~/Library/Caches`.
+- **Vendor files are read, never run or extracted.** AARs are read in
+  memory; property lists, manifests and build files over 8 MB, FIFOs and
+  devices are reported, not read. Nothing
+  outside an xcframework is read through a symbolic link, and `link` will
+  not copy an xcframework with a link that leads outside it.
+- **Logs stay clean.** Paths are shown relative to the working directory.
+  A Maven repository URL from the environment is shown as scheme and host
+  only. Text quoted from a vendor file or `husk.yaml` cannot start a GitHub
+  Actions workflow command or a new line.
+
+Report a problem privately, as
+[SECURITY.md](https://github.com/saimskywalker/husk_sdk/blob/main/SECURITY.md)
+describes.
+
+## Upgrading to 0.3
+
+The command line, `husk.yaml` and the generated files are unchanged. If you
+use husk_sdk as a Dart library:
+
+- `HuskSpec.load(dir)` → `loadSpec(dir)`;
+  `HuskSpec.parse(text, root: dir)` → `parseSpec(text, root: dir)`.
+- `planFiles(spec)` → `planFiles(spec, DiskProjectFiles(spec.root))`.
+- Import `package:husk_sdk/husk_sdk.dart`; files under `src/` moved.
+
+Details in the
+[CHANGELOG](https://github.com/saimskywalker/husk_sdk/blob/main/CHANGELOG.md#030).
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports go through
-[SECURITY.md](SECURITY.md).
+Contributions are welcome. The most useful are fixes for toolchain releases
+that break the generated files (a new Xcode, CocoaPods, Android Gradle Plugin
+or Flutter) and `check` findings that catch a broken setup before a build
+does. The issues below say what to change, where, and how to tell you are
+done.
+
+[![good first issue](https://img.shields.io/github/issues/saimskywalker/husk_sdk/good%20first%20issue?label=good%20first%20issue&color=7057ff)](https://github.com/saimskywalker/husk_sdk/issues?q=is%3Aopen+label%3A%22good+first+issue%22+label%3Aaccepted)
+[![help wanted](https://img.shields.io/github/issues/saimskywalker/husk_sdk/help%20wanted?label=help%20wanted&color=008672)](https://github.com/saimskywalker/husk_sdk/issues?q=is%3Aopen+label%3A%22help+wanted%22+label%3Aaccepted)
+[![documentation](https://img.shields.io/github/issues/saimskywalker/husk_sdk/documentation?label=documentation&color=0075ca)](https://github.com/saimskywalker/husk_sdk/issues?q=is%3Aopen+label%3Adocumentation+label%3Aaccepted)
+
+### Pick something
+
+| Label | What it means |
+|---|---|
+| `good first issue` | Small and self-contained. The issue names the files to touch and a "Done when" list. |
+| `help wanted` | Bigger, or needs Xcode, Gradle or binary format background. Ask in the issue if anything is unclear. |
+| `documentation` | Docs and examples. No Dart needed for most of them. |
+| `accepted` | Ready to work on. Only issues with this label can be closed by a pull request. |
+
+Comment on the issue before you start, so two people do not do the same work.
+
+### Make the change
+
+```bash
+git clone https://github.com/<you>/husk_sdk && cd husk_sdk
+dart pub get
+dart run husk_sdk -C example/acme_widget doctor            # see it work
+dart format . && dart analyze --fatal-infos && dart test   # before a PR
+```
+
+### What a pull request needs
+
+The `PR rules` check enforces the first three:
+
+- **`Closes #N`** pointing at an `accepted` issue, one issue per pull request.
+- **A test** for every change under `lib/`, `bin/` or an example's sources. A
+  bug fix comes with a test that fails without it.
+- **At most 400 changed lines**, and no `// ignore:`, `@Suppress(` or
+  `swiftlint:disable`.
+- **Sources, not memory.** A template change links the Apple, Swift Package
+  Manager, CocoaPods, Gradle or Flutter document it relies on, regenerates
+  the example, and says which toolchain versions built it both ways.
+  Fixtures are invented; never commit a vendor binary, not even a fake one.
+- **AI use is fine.** Say which tool and model in the template's "AI use"
+  section, write the description yourself, and understand every line.
+
+[CONTRIBUTING.md](https://github.com/saimskywalker/husk_sdk/blob/main/CONTRIBUTING.md)
+has the details, and
+[AGENTS.md](https://github.com/saimskywalker/husk_sdk/blob/main/AGENTS.md)
+is the brief to give a coding agent.
+
+### What you can expect
+
+A reply on new issues and pull requests within 3 days, and a review within 7
+days of the checks going green. If that slips, a comment pinging the
+maintainer is welcome. Please follow the
+[code of conduct](https://github.com/saimskywalker/husk_sdk/blob/main/CODE_OF_CONDUCT.md).
+
+## Trademarks
+
+Apple, iOS, Swift and Xcode are trademarks of Apple Inc. Android and Flutter
+are trademarks of Google LLC. This project is not affiliated with or
+endorsed by either; the names only say which platforms the generated files
+are for.
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](https://github.com/saimskywalker/husk_sdk/blob/main/LICENSE).
