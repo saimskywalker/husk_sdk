@@ -172,6 +172,10 @@ an interrupted copy never leaves half a framework for the next build.
 - **AAR:** `AndroidManifest.xml` package, `versionName`, `minSdkVersion`,
   `classes.jar`, and ABIs under `jni/`.
 - **Version:** compared with `sdk.version` when both are known.
+- **minSdk:** a warning when the AAR's `minSdkVersion` is higher than the
+  `minSdk` in the module's `build.gradle(.kts)`. Only plain numbers are
+  compared: a value such as `flutter.minSdkVersion`, or different values per
+  flavor, is skipped rather than guessed.
 - **Generated files:** up to date, out of date or missing.
 - **Wiring:** the channel registration calls above.
 - **Git:** vendor binaries tracked anywhere in the project.

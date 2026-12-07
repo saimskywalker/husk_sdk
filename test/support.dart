@@ -44,7 +44,11 @@ android:
 
 /// Creates a plugin shaped like `flutter create --template=plugin` output
 /// (only the files husk_sdk reads or edits) and returns its root.
-String fakePlugin({String spec = acmeSpec, bool groovy = false}) {
+String fakePlugin({
+  String spec = acmeSpec,
+  bool groovy = false,
+  String? minSdk,
+}) {
   final root = tempDir().path;
   write(root, 'pubspec.yaml', 'name: acme_widget\n');
   write(root, 'husk.yaml', spec);
@@ -86,7 +90,7 @@ end
 apply plugin: 'com.android.library'
 android {
     namespace 'com.example.acme_widget'
-}
+${minSdk == null ? '' : '    defaultConfig {\n        minSdkVersion $minSdk\n    }\n'}}
 ''');
   } else {
     write(root, 'android/build.gradle.kts', '''
@@ -95,7 +99,7 @@ plugins {
 }
 android {
     namespace = "com.example.acme_widget"
-}
+${minSdk == null ? '' : '    defaultConfig {\n        minSdk = $minSdk\n    }\n'}}
 ''');
   }
   write(
@@ -249,6 +253,7 @@ void fakeAar(
   bool manifest = true,
   bool classes = true,
   String? versionName,
+  String minSdk = '21',
   List<String> abis = const [],
 }) {
   final archive = Archive();
@@ -261,7 +266,7 @@ void fakeAar(
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.acme.widget"${versionName == null ? '' : ' android:versionName="$versionName"'}>
-    <uses-sdk android:minSdkVersion="21" />
+    <uses-sdk android:minSdkVersion="$minSdk" />
 </manifest>
 '''
           .codeUnits,

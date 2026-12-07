@@ -131,6 +131,55 @@ void main() {
       expect(run.out, contains('version 3.1.0 does not match'));
     });
 
+    group('compares the AAR minSdk with the plugin', () {
+      CliRun checkWith({
+        required String aar,
+        String? plugin,
+        bool groovy = false,
+      }) {
+        final root = fakePlugin(minSdk: plugin, groovy: groovy);
+        CliRun(root, ['generate']);
+        fakeAar(
+          p.join(root, 'android/husk_vendor/acme-widget-3.2.0.aar'),
+          minSdk: aar,
+        );
+        return CliRun(root, ['check']);
+      }
+
+      for (final groovy in [false, true]) {
+        final file = groovy ? 'build.gradle' : 'build.gradle.kts';
+        test('warns when the AAR needs more ($file)', () {
+          final run = checkWith(aar: '26', plugin: '21', groovy: groovy);
+          expect(run.exitCode, exitOk, reason: '$run');
+          expect(
+            run.out,
+            contains(
+              'the AAR needs minSdk 26, but android/$file sets minSdk 21',
+            ),
+          );
+        });
+
+        test('is quiet when the plugin covers it ($file)', () {
+          for (final plugin in ['26', '30']) {
+            final run = checkWith(aar: '26', plugin: plugin, groovy: groovy);
+            expect(run.exitCode, exitOk, reason: '$run');
+            expect(run.out, isNot(contains('needs minSdk')));
+          }
+        });
+      }
+
+      test('does not guess a value that is not a plain number', () {
+        for (final (aar, plugin) in [
+          ('26', 'flutter.minSdkVersion'),
+          ('26', null),
+          ('S', '21'),
+        ]) {
+          final run = checkWith(aar: aar, plugin: plugin);
+          expect(run.out, isNot(contains('needs minSdk')), reason: '$run');
+        }
+      });
+    });
+
     test('fails when a vendor binary is committed', () {
       final git = Process.runSync('git', ['--version']);
       if (git.exitCode != 0) return;
