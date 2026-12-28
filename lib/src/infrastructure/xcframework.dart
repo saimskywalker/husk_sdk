@@ -19,6 +19,7 @@ class XcSlice {
     required this.libraryPath,
     required this.linkage,
     required this.version,
+    this.minimumOsVersion,
   });
 
   /// Directory name inside the xcframework, e.g. `ios-arm64`.
@@ -41,6 +42,9 @@ class XcSlice {
 
   /// `CFBundleShortVersionString` of the framework, when it has one.
   final String? version;
+
+  /// `MinimumOSVersion` of the framework, when it has one.
+  final String? minimumOsVersion;
 
   /// `ios`, `ios simulator`, `ios maccatalyst` ...
   String get platformLabel => variant == null ? platform : '$platform $variant';
@@ -126,6 +130,7 @@ XcframeworkInfo inspectXcframework(String path) {
         continue;
       }
       String? version;
+      String? minimumOsVersion;
       var binaryPath = entry['BinaryPath'];
       if (libraryPath.endsWith('.framework')) {
         final info = [
@@ -135,10 +140,12 @@ XcframeworkInfo inspectXcframework(String path) {
         ].where(FileSystemEntity.isFileSync).firstOrNull;
         if (info != null) {
           try {
-            if (parsePlist(readBoundedBytes(info, within: path)) case {
-              'CFBundleShortVersionString': final String v,
-            }) {
+            final plist = parsePlist(readBoundedBytes(info, within: path));
+            if (plist case {'CFBundleShortVersionString': final String v}) {
               version = v;
+            }
+            if (plist case {'MinimumOSVersion': final String v}) {
+              minimumOsVersion = v;
             }
           } on FormatException catch (e) {
             warn('$id/$libraryPath Info.plist: ${e.message}');
@@ -180,6 +187,7 @@ XcframeworkInfo inspectXcframework(String path) {
           libraryPath: libraryPath,
           linkage: linkage,
           version: version,
+          minimumOsVersion: minimumOsVersion,
         ),
       );
     } else {

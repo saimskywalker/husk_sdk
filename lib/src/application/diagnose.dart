@@ -5,6 +5,7 @@ import '../domain/project_files.dart';
 import '../domain/report.dart';
 import '../domain/spec.dart';
 import '../formats/gradle.dart';
+import '../formats/ios_version.dart';
 import '../formats/macho.dart';
 import '../generate/templates.dart';
 import '../infrastructure/aar.dart';
@@ -62,6 +63,7 @@ Section _ios(
   final ios = spec.ios!;
   final s = Section('iOS: ${ios.xcframework}');
   final found = locateXcframework(spec, env, from: from);
+  var slices = const <XcSlice>[];
   if (found == null) {
     s.findings.add(
       _notFound(spec, 'ios', env, from, requireSdk, dropDir: ios.dropDir),
@@ -69,6 +71,7 @@ Section _ios(
   } else {
     final info = inspectXcframework(found.path);
     final version = info.version;
+    slices = info.slices;
     final linkage = {for (final sl in info.slices) sl.linkage}
       ..remove(Linkage.unknown);
     s.add(
@@ -80,7 +83,8 @@ Section _ios(
             '${linkage.length == 1 ? ', ${linkage.single.name}' : ''}',
         for (final sl in info.slices)
           '${sl.identifier.padRight(30)} ${sl.platformLabel.padRight(15)} '
-              '${sl.architectures.join(' ')}',
+              '${sl.architectures.join(' ')}'
+              '${sl.minimumOsVersion == null ? '' : ', min OS ${sl.minimumOsVersion}'}',
       ],
     );
     s.findings.addAll(info.findings);
@@ -110,6 +114,7 @@ Section _ios(
         '${ios.manifest} has no target named "${ios.target}"; set ios.target',
       );
     }
+    _compareMinOs(s, ios.manifest, swiftPackageIosTarget(text), slices);
   } else if (ios.podspec == null) {
     s.add(Level.error, 'neither ${ios.manifest} nor a podspec exists');
   } else {
@@ -117,6 +122,10 @@ Section _ios(
   }
   if (ios.podspec != null && !files.fileExists(ios.podspec!)) {
     s.add(Level.error, '${ios.podspec} does not exist');
+  }
+  if (ios.podspec case final podspec?) {
+    final target = podspecIosTarget(files.readText(podspec) ?? '');
+    _compareMinOs(s, podspec, target, slices);
   }
   _wiring(
     s,
@@ -241,6 +250,37 @@ void _compareMinSdk(
     detail: [
       'the Android manifest merger fails the app build; raise minSdk in '
           '$build to $needed or use an SDK release that supports $declared',
+    ],
+  );
+}
+
+/// Warns when an iOS slice needs a newer iOS than [file] declares. Mac
+/// Catalyst slices are skipped: their minimum is not an iOS version.
+void _compareMinOs(
+  Section s,
+  String file,
+  String? declared,
+  List<XcSlice> slices,
+) {
+  if (declared == null) return;
+  final above = [
+    for (final sl in slices)
+      if (sl.platform == 'ios' && sl.variant != 'maccatalyst')
+        if (normalizeOsVersion(sl.minimumOsVersion) case final needed?)
+          if (compareOsVersions(needed, declared) > 0) (sl.identifier, needed),
+  ];
+  if (above.isEmpty) return;
+  final needed = above
+      .map((e) => e.$2)
+      .reduce((a, b) => compareOsVersions(a, b) >= 0 ? a : b);
+  s.add(
+    Level.warning,
+    'the xcframework needs iOS $needed, but $file sets iOS $declared',
+    detail: [
+      for (final (id, version) in above) '$id has MinimumOSVersion $version',
+      'the build may warn, and the app may not run on an iOS older than '
+          '$needed; raise the target in $file to $needed or use an SDK '
+          'release that supports $declared',
     ],
   );
 }

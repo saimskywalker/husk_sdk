@@ -6,7 +6,7 @@ Fixes land on the latest minor release only.
 
 | Version | Supported |
 |---|---|
-| 0.3.x | Yes |
+| 0.4.x | Yes |
 | Older | No |
 
 ## What husk_sdk reads, writes and sends
