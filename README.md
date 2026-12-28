@@ -161,7 +161,8 @@ written. `--version` prints the version.
 does not call the generated channel, a binary it found is broken (no device
 or simulator slice, no `AndroidManifest.xml`) or its version differs from
 `sdk.version`, or a vendor binary is tracked by git. It warns when the AAR
-needs a higher `minSdk` than the plugin's build file sets. `doctor` also
+needs a higher `minSdk` than the plugin's build file sets, or a slice of the
+xcframework a newer iOS than `Package.swift` or the podspec. `doctor` also
 shows what it found; the iOS part, with the SDK linked in the example:
 
 ```text
@@ -169,8 +170,8 @@ iOS: AcmeWidgetSDK.xcframework
   ok    found via ios/acme_widget/husk_vendor/
          ios/acme_widget/husk_vendor/AcmeWidgetSDK.xcframework
          version 3.2.0, static
-         ios-arm64                      ios             arm64
-         ios-arm64_x86_64-simulator     ios simulator   arm64 x86_64
+         ios-arm64                      ios             arm64, min OS 13.0
+         ios-arm64_x86_64-simulator     ios simulator   arm64 x86_64, min OS 13.0
   ok    version matches husk.yaml (3.2.0)
   ok    channel registered in ios/acme_widget/Sources/acme_widget/AcmeWidgetPlugin.swift
 

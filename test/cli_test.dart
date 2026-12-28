@@ -180,6 +180,80 @@ void main() {
       });
     });
 
+    group('compares MinimumOSVersion with the deployment target', () {
+      const slices = [
+        ('ios-arm64', null, ['arm64']),
+        ('ios-arm64_x86_64-simulator', 'simulator', ['arm64', 'x86_64']),
+      ];
+      CliRun run(
+        String command, {
+        required String? sdk,
+        String swift = '"13.0"',
+        String pod = '',
+        List<(String, String?, List<String>)> slices = slices,
+      }) {
+        final root = fakePlugin(swiftTarget: swift, podTarget: pod);
+        CliRun(root, ['generate']);
+        fakeXcframework(
+          p.join(root, 'ios/acme_widget/husk_vendor/AcmeWidgetSDK.xcframework'),
+          minimumOs: sdk,
+          slices: slices,
+        );
+        return CliRun(root, [command]);
+      }
+
+      test('warns for Package.swift and the podspec', () {
+        final check = run(
+          'check',
+          sdk: '15.0',
+          swift: '.v14',
+          pod: "  s.platform = :ios, '13.0'",
+        );
+        expect(check.exitCode, exitOk, reason: '$check');
+        for (final expected in [
+          'needs iOS 15.0, but ios/acme_widget/Package.swift sets iOS 14.0',
+          'needs iOS 15.0, but ios/acme_widget.podspec sets iOS 13.0',
+          'ios-arm64 has MinimumOSVersion 15.0',
+          '2 warnings',
+        ]) {
+          expect(check.out, contains(expected));
+        }
+      });
+
+      test('is quiet when the plugin covers it or it cannot tell', () {
+        for (final (sdk, swift) in [
+          ('13.0', '"13.0"'),
+          ('9.0', '"13.0"'),
+          ('13', '.v13'),
+          ('15.0', 'minimum'),
+          ('later', '"13.0"'),
+          (null, '"13.0"'),
+        ]) {
+          final check = run('check', sdk: sdk, swift: swift);
+          expect(check.exitCode, exitOk, reason: '$check');
+          expect(check.out, isNot(contains('needs iOS')), reason: '$check');
+        }
+      });
+
+      test('ignores Mac Catalyst slices', () {
+        final check = run(
+          'check',
+          sdk: '15.0',
+          slices: [
+            ('ios-arm64-maccatalyst', 'maccatalyst', ['arm64']),
+          ],
+        );
+        expect(check.out, isNot(contains('needs iOS')));
+      });
+
+      test('doctor shows it for each slice', () {
+        final doctor = run('doctor', sdk: '13.0');
+        expect(doctor.out, contains(' arm64, min OS 13.0\n'));
+        expect(doctor.out, contains(' arm64 x86_64, min OS 13.0\n'));
+        expect(run('doctor', sdk: null).out, isNot(contains('min OS')));
+      });
+    });
+
     test('fails when a vendor binary is committed', () {
       final git = Process.runSync('git', ['--version']);
       if (git.exitCode != 0) return;

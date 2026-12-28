@@ -164,8 +164,8 @@ an interrupted copy never leaves half a framework for the next build.
 `doctor` and `check` share one report:
 
 - **xcframework:** slices from `Info.plist` (identifier, platform, variant,
-  architectures), the framework's `CFBundleShortVersionString` (XML or
-  binary property lists), and whether each binary is a static archive or a
+  architectures), the framework's `CFBundleShortVersionString` and
+  `MinimumOSVersion` (XML or binary property lists), and whether each binary is a static archive or a
   dynamic library (read from the `ar` / Mach-O header, looking through a
   universal wrapper). A missing device or simulator slice is an error; a
   simulator slice without arm64 is a warning.
@@ -176,6 +176,12 @@ an interrupted copy never leaves half a framework for the next build.
   `minSdk` in the module's `build.gradle(.kts)`. Only plain numbers are
   compared: a value such as `flutter.minSdkVersion`, or different values per
   flavor, is skipped rather than guessed.
+- **MinimumOSVersion:** a warning when an iOS slice's is higher than the
+  deployment target in `Package.swift` (`.iOS("13.0")`, `.iOS(.v13)`) or the
+  podspec (`s.platform`, `s.platforms`, `s.ios.deployment_target`). A value
+  that is not a plain version, or different values in one file, is skipped;
+  so are Mac Catalyst slices and native mode, where the app's Xcode project
+  sets the target.
 - **Generated files:** up to date, out of date or missing.
 - **Wiring:** the channel registration calls above.
 - **Git:** vendor binaries tracked anywhere in the project.

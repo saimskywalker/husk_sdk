@@ -48,6 +48,8 @@ String fakePlugin({
   String spec = acmeSpec,
   bool groovy = false,
   String? minSdk,
+  String swiftTarget = '"13.0"',
+  String podTarget = '',
 }) {
   final root = tempDir().path;
   write(root, 'pubspec.yaml', 'name: acme_widget\n');
@@ -58,7 +60,7 @@ import PackageDescription
 
 let package = Package(
     name: "acme_widget",
-    platforms: [.iOS("13.0")],
+    platforms: [.iOS($swiftTarget)],
     products: [.library(name: "acme-widget", targets: ["acme_widget"])],
     targets: [
         .target(
@@ -82,6 +84,7 @@ Pod::Spec.new do |s|
   s.version          = '0.0.1'
   s.source_files = 'acme_widget/Sources/acme_widget/**/*'
   s.dependency 'Flutter'
+$podTarget
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES' }
 end
 ''');
@@ -232,6 +235,7 @@ void fakeXcframework(
   ],
   String version = '3.2.0',
   bool dynamic = false,
+  String? minimumOs,
 }) {
   write(path, 'Info.plist', xcframeworkPlist(slices));
   for (final (id, _, _) in slices) {
@@ -239,6 +243,7 @@ void fakeXcframework(
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleShortVersionString</key><string>$version</string>
+${minimumOs == null ? '' : '<key>MinimumOSVersion</key><string>$minimumOs</string>'}
 </dict></plist>
 ''');
     File(

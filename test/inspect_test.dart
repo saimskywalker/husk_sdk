@@ -19,6 +19,20 @@ void main() {
       expect(info.slices.map((s) => s.linkage), everyElement(Linkage.static));
     });
 
+    test('reads MinimumOSVersion per slice, when there is one', () {
+      final path = p.join(tempDir().path, 'AcmeWidgetSDK.xcframework');
+      fakeXcframework(path, minimumOs: '14.0');
+      expect(inspectXcframework(path).slices.map((s) => s.minimumOsVersion), [
+        '14.0',
+        '14.0',
+      ]);
+      fakeXcframework(path);
+      expect(
+        inspectXcframework(path).slices.map((s) => s.minimumOsVersion),
+        everyElement(isNull),
+      );
+    });
+
     test('detects a dynamic framework', () {
       final path = p.join(tempDir().path, 'AcmeWidgetSDK.xcframework');
       fakeXcframework(path, dynamic: true);
