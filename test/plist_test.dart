@@ -55,6 +55,46 @@ void main() {
       expect(() => parsePlist(bytes.toBytes()), throwsFormatException);
     });
 
+    group('binary plist with one object:', () {
+      Uint8List single(List<int> object) => Uint8List.fromList([
+        ...'bplist00'.codeUnits,
+        ...object,
+        8, // offset table: object 0 at 8
+        ...[0, 0, 0, 0, 0, 0, 1, 1],
+        ...[0, 0, 0, 0, 0, 0, 0, 1], // 1 object
+        ...[0, 0, 0, 0, 0, 0, 0, 0], // top = 0
+        ...[0, 0, 0, 0, 0, 0, 0, 8 + object.length],
+      ]);
+
+      for (final (name, object) in [
+        ('a NaN date', [0x33, 0x7f, 0xf8, 0, 0, 0, 0, 0, 0]),
+        ('an infinite date', [0x33, 0x7f, 0xf0, 0, 0, 0, 0, 0, 0]),
+        ('a date beyond DateTime', [0x33, 0x7f, 0xe0, 0, 0, 0, 0, 0, 0]),
+        for (final (type, marker) in [
+          ('data', 0x4f),
+          ('ASCII string', 0x5f),
+          ('UTF-16 string', 0x6f),
+        ]) ...[
+          (
+            '$type of 2^63-1 units',
+            [marker, 0x13, 0x7f, 255, 255, 255, 255, 255, 255, 255],
+          ),
+          ('$type of 2^62 units', [marker, 0x13, 0x40, 0, 0, 0, 0, 0, 0, 0]),
+        ],
+      ]) {
+        test(name, () {
+          expect(() => parsePlist(single(object)), throwsFormatException);
+        });
+      }
+
+      test('a normal date still parses', () {
+        expect(
+          parsePlist(single([0x33, 0, 0, 0, 0, 0, 0, 0, 0])),
+          DateTime.utc(2001),
+        );
+      });
+    });
+
     test('not a plist at all', () {
       expect(
         () => parsePlist(Uint8List.fromList('<html/>'.codeUnits)),

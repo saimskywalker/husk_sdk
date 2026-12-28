@@ -194,20 +194,24 @@ class _BinaryPlist {
       case 0x3:
         _uint(at + 1, 8);
         final seconds = data.getFloat64(at + 1);
+        // Also false for NaN. DateTime covers 8.64e12 seconds around 1970.
+        if (!(seconds.abs() < 8e12)) {
+          throw const FormatException('date out of range');
+        }
         return DateTime.utc(
           2001,
         ).add(Duration(microseconds: (seconds * 1000000).round()));
       case 0x4:
         final (len, start) = _length(info, at);
-        _checkEnd(start + len, 'data');
+        _checkEnd(start, len, 'data');
         return Uint8List.fromList(bytes.sublist(start, start + len));
       case 0x5:
         final (len, start) = _length(info, at);
-        _checkEnd(start + len, 'string');
+        _checkEnd(start, len, 'string');
         return latin1.decode(bytes.sublist(start, start + len));
       case 0x6:
         final (len, start) = _length(info, at);
-        _checkEnd(start + len * 2, 'string');
+        _checkEnd(start, len, 'string', unit: 2);
         return String.fromCharCodes([
           for (var i = 0; i < len; i++) data.getUint16(start + i * 2),
         ]);
@@ -238,8 +242,11 @@ class _BinaryPlist {
   Object? _ref(int start, int i, int depth) =>
       _object(_uint(start + i * _refSize, _refSize), depth + 1);
 
-  void _checkEnd(int end, String what) {
-    if (end > bytes.length) throw FormatException('$what out of range');
+  void _checkEnd(int start, int count, String what, {int unit = 1}) {
+    // A crafted count near 2^63 would overflow a sum or product.
+    if (count > (bytes.length - start) ~/ unit) {
+      throw FormatException('$what out of range');
+    }
   }
 
   void _checkRefs(int start, int count) {
