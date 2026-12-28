@@ -189,4 +189,5 @@ an interrupted copy never leaves half a framework for the next build.
 `doctor` prints everything and exits 0. `check` prints warnings and errors
 and exits 1 on any error; `--require-sdk ios` / `android` turns a missing
 binary into an error for pipelines that must ship the real SDK. A
-malformed command line or `husk.yaml` exits 2.
+malformed command line or `husk.yaml` exits 2. Any command, `doctor`
+included, exits 1 when its output is closed before everything is printed.

@@ -155,7 +155,8 @@ dart run husk_sdk [-C <dir>] <command> [options]
 
 `2` always means bad arguments, a missing project directory or an invalid
 `husk.yaml`. Any command exits `1` when a file it needs cannot be read or
-written. `--version` prints the version.
+written, or when its output is closed early (`doctor | head -1`), unless it
+already failed with `2`. `--version` prints the version.
 
 `check` fails when a generated file is missing or out of date, a plugin class
 does not call the generated channel, a binary it found is broken (no device

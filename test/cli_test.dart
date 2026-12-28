@@ -398,4 +398,57 @@ void main() {
       );
     });
   });
+
+  test('a vendor version cannot run a ##[command] in a CI log', () {
+    const version = '3.2.0 ##[error]fake';
+    final root = fakePlugin();
+    fakeXcframework(
+      p.join(root, 'ios/acme_widget/husk_vendor/AcmeWidgetSDK.xcframework'),
+      version: version,
+    );
+    final text = CliRun(root, ['doctor']);
+    expect(text.out, contains('[error]fake'));
+    expect(text.out, isNot(contains('##[')));
+    final json = CliRun(root, ['doctor', '--json']);
+    expect(json.out, isNot(contains('##[')));
+    expect('${jsonDecode(json.out)}', contains(version));
+    for (final args in [
+      ['##[error]x'],
+      ['doctor', '--##[error]x'],
+    ]) {
+      expect(CliRun(root, args).err, isNot(contains('##[')));
+    }
+    expect(
+      CliRun('$root/##[error]x', ['doctor']).err,
+      allOf(contains('does not exist'), isNot(contains('##['))),
+    );
+  });
+
+  group('output that is already closed is a failure, not a crash:', () {
+    // `sleep` keeps the writer behind the reader, so the pipe is closed by
+    // the time the tool prints.
+    for (final (name, redirect, args, code) in [
+      ('--version', '', ['--version'], exitProblems),
+      ('doctor', '', ['doctor'], exitProblems),
+      ('doctor --json', '', ['doctor', '--json'], exitProblems),
+      ('bad arguments', '2>&1 >/dev/null', ['nope'], exitUsage),
+    ]) {
+      test('$name exits $code', () async {
+        final root = fakePlugin();
+        final result = await Process.run('bash', [
+          '-c',
+          '{ sleep 1; "\$@" $redirect; echo "exit \$?" >&3; } 3>"\$0" | true; '
+              'cat "\$0"',
+          p.join(tempDir().path, 'code'),
+          Platform.resolvedExecutable,
+          File('bin/husk_sdk.dart').absolute.path,
+          '-C',
+          root,
+          ...args,
+        ]).timeout(const Duration(minutes: 1));
+        expect(result.stdout, 'exit $code\n', reason: '${result.stderr}');
+        expect(result.stderr, isNot(contains('Unhandled exception')));
+      });
+    }
+  }, testOn: '!windows');
 }

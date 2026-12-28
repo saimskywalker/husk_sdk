@@ -53,7 +53,8 @@ String renderText(
 
 /// The JSON report: `schemaVersion` 1, the visible sections, and
 /// [exitCode], the code `check` would use. JSON escapes control
-/// characters, so the encoded report is a single safe line.
+/// characters, and `##[` (see [safeLine]) is escaped, so the encoded report
+/// is a single safe line.
 String renderJson(
   List<Section> sections, {
   required bool strict,
@@ -72,7 +73,7 @@ String renderJson(
         },
   ],
   'exitCode': exitCode,
-});
+}).replaceAll('##[', r'\u0023#[');
 
 final _control = RegExp(r'[\x00-\x08\x0a-\x1f\x7f-\x9f  ]');
 final _commandStart = RegExp(r'^(\s*):(?=:)');
@@ -84,9 +85,11 @@ final _commandStart = RegExp(r'^(\s*):(?=:)');
 /// that would start with `::` after leading whitespace, which the GitHub
 /// Actions runner executes as a workflow command (`::error::`,
 /// `::add-mask::`, `::stop-commands::`), is broken up with a zero-width
-/// space.
+/// space. So is `##[` anywhere, because the runner also executes
+/// `##[command]` in the middle of a line.
 String safeLine(String text) => text
     .replaceAll(_control, '�')
+    .replaceAll('##[', '#\u200b#[')
     .replaceFirstMapped(_commandStart, (m) => '${m[1]}:​');
 
 String _tag(Level level) => switch (level) {

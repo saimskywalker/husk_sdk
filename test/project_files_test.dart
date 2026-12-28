@@ -63,5 +63,12 @@ void main() {
     expect(safeLine('a\nb\x1b[31m'), 'a�b�[31m');
     expect(safeLine('   ::error::x'), '   :​:error::x');
     expect(safeLine('version 1::2'), 'version 1::2');
+    expect(safeLine('\u00a0\u3000::error::x'), isNot(contains('::error')));
+  });
+
+  test('safeLine breaks up ##[command] anywhere in a line', () {
+    expect(safeLine('version ##[error]x'), 'version #\u200b#[error]x');
+    expect(safeLine('###[a]##[b]'), isNot(contains('##[')));
+    expect(safeLine('issue #1 ##2 [x]'), 'issue #1 ##2 [x]');
   });
 }

@@ -151,7 +151,7 @@ int runCli(
     results = parser.parse(args);
   } on FormatException catch (x) {
     e
-      ..writeln(x.message)
+      ..writeln(safeLine(x.message))
       ..writeln()
       ..writeln(_usage(parser));
     return exitUsage;
@@ -167,7 +167,11 @@ int runCli(
   }
   final root = p.normalize(p.absolute(results.option('project')!));
   if (!Directory(root).existsSync()) {
-    e.writeln('Project directory ${results.option('project')} does not exist.');
+    e.writeln(
+      safeLine(
+        'Project directory ${results.option('project')} does not exist.',
+      ),
+    );
     return exitUsage;
   }
   try {
@@ -240,7 +244,9 @@ int _init(ArgResults c, String root, StringSink o, StringSink e) {
   }
   final file = File(p.join(root, specFileName));
   if (file.existsSync() && !c.flag('force')) {
-    e.writeln('${_shown(file.path)} exists; pass --force to replace it.');
+    e.writeln(
+      safeLine('${_shown(file.path)} exists; pass --force to replace it.'),
+    );
     return exitProblems;
   }
   final text = initialSpec(
