@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 ### Added
 
@@ -8,6 +8,20 @@
   `minSdk` in the plugin's (or, in native mode, the app's) `build.gradle` or
   `build.gradle.kts`. The manifest merger would otherwise fail the app build
   later. Only plain numbers are compared (#3).
+- `doctor` shows each xcframework slice's `MinimumOSVersion`, and `check` and
+  `doctor` warn when an iOS slice's is higher than the deployment target in
+  `Package.swift` or the podspec. Only plain versions are compared (#2).
+- Library: `XcSlice.minimumOsVersion`.
+
+### Fixed
+
+- `doctor` and `check` crashed with a stack trace (exit 255) on a binary
+  `Info.plist` with a date that is not a number or out of range, or with a
+  string or data length near 2^63. The file is now reported as malformed.
+
+### Docs
+
+- SECURITY.md lists 0.4.x as the supported version.
 
 ## 0.3.0
 
